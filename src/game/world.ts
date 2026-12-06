@@ -1,319 +1,307 @@
-// The explorable world, generated from src/data/resume.ts.
+// Generates a random valley from a seed and places the resume in it.
 import * as THREE from "three";
 import { education, experience, profile, projects, skillGroups, stats } from "../data/resume.ts";
-import { textTexture } from "./fx.ts";
+import { birds, butterflies, clouds, pollen, puff, smoke } from "./life.ts";
+import { fbm, rng, simplex, smooth } from "./noise.ts";
+import { grass, scatter, SEASONS, SEG, SIZE, terrainMesh, trees, water, windTime, type Collider, type Land } from "./nature.ts";
+import { bigTree, cabin, campfire, noticeBoard, placeLabel, sign, signpost, stone, windmill } from "./props.ts";
 
-export const RADIUS = 95;
-export const GROUP_COLORS = ["#d4ff3a", "#3fd8ff", "#ff5fd2", "#ff9a3d"];
+export { SIZE };
+export const GROUP_COLORS = ["#ff5fa8", "#ffc83d", "#8f9bff", "#ff8a3d"];
+export const TIMES = [
+  { name: "morning", elev: 13, az: 115, fog: "#c9d8e2", sun: "#fff0d8", sunI: 3.2, sky: "#bcd4ff", ground: "#5d6b3a", hemi: 1.3, cloud: "#ffffff", pollen: "#fff3c0" },
+  { name: "golden hour", elev: 5, az: 250, fog: "#e8c6a6", sun: "#ffbf80", sunI: 4, sky: "#ffd6b8", ground: "#6d653a", hemi: 1.6, cloud: "#ffe0c8", pollen: "#ffd27a" },
+  { name: "midday", elev: 55, az: 170, fog: "#cfe1ee", sun: "#fffaf0", sunI: 2.4, sky: "#cfe3ff", ground: "#6b7a45", hemi: 0.8, cloud: "#ffffff", pollen: "#ffffff" },
+];
 
 export type Spot = { id: string; label: string; x: number; z: number; r: number; color: string; html: string; visited?: boolean };
-export type Skill = { name: string; group: number; obj: THREE.Group; beam: THREE.Mesh; x: number; z: number; got?: boolean };
-export type Collider = { x: number; z: number; r: number };
+export type Skill = { name: string; group: number; obj: THREE.Group; label: THREE.Sprite; x: number; z: number; got?: boolean };
 
-// Deterministic layout.
-let seed = 7;
-const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-
-const glow = (hex: string, k = 1.6) => new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: k, metalness: 0.6, roughness: 0.25 });
-const shiny = new THREE.MeshStandardMaterial({ color: "#0c0e1a", roughness: 0.25, metalness: 0.9 });
 const chips = (items: string[]) => `<div class="chips">${items.map((s) => `<span>${s}</span>`).join("")}</div>`;
 const list = (items: string[]) => `<ul>${items.map((s) => `<li>${s}</li>`).join("")}</ul>`;
 
-// Flat text sign; brightness under ~0.6 keeps it out of the bloom halo.
-function sign(lines: [string, number, string][], w: number, h: number, k = 0.9) {
-  const m = new THREE.Mesh(
-    new THREE.PlaneGeometry(w, h),
-    new THREE.MeshBasicMaterial({ map: textTexture(lines, 1024, Math.round((1024 * h) / w)), transparent: true, depthWrite: false, side: THREE.DoubleSide, color: new THREE.Color(k, k, k) }),
-  );
-  return m;
-}
-function label(text: string, color: string, h = 0.55) {
-  const tex = textTexture([[text, 96, color]], 768, 160);
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, color: new THREE.Color(0.85, 0.85, 0.85) }));
-  s.scale.set(h * 4.8, h, 1);
-  return s;
-}
-function windows(color: string) {
-  const c = Object.assign(document.createElement("canvas"), { width: 128, height: 256 });
-  const g = c.getContext("2d")!;
-  g.fillStyle = "#000";
-  g.fillRect(0, 0, 128, 256);
-  for (let y = 4; y < 256; y += 12) for (let x = 4; x < 128; x += 10) {
-    const r = rand();
-    if (r < 0.45) continue;
-    g.fillStyle = r > 0.93 ? color : `rgba(150,170,255,${0.15 + r * 0.35})`;
-    g.fillRect(x, y, 6, 7);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-// Rotate a group (front = +z) to face the world center.
-const faceCenter = (o: THREE.Object3D) => (o.rotation.y = Math.atan2(-o.position.x, -o.position.z));
+export function buildWorld(scene: THREE.Scene, seed: number, mobile: boolean) {
+  const rand = rng(seed), n1 = simplex(rand), n2 = simplex(rand), n3 = simplex(rand);
+  const season = SEASONS[Math.floor(rand() * SEASONS.length)];
+  const time = TIMES[Math.floor(rand() * TIMES.length)];
 
-export function buildWorld(scene: THREE.Scene) {
-  const spots: Spot[] = [];
-  const skills: Skill[] = [];
+  // ---------- height field ----------
+  const raw = (x: number, z: number) => {
+    const coast = (Math.hypot(x, z) / 150) * (1 + 0.22 * n1(x * 0.008 + 3, z * 0.008));
+    const island = 1 - smooth(0.55, 1, coast);
+    const hills = (fbm(n1, x * 0.009, z * 0.009) * 0.5 + 0.5) * 13;
+    const mount = Math.max(0, fbm(n2, x * 0.005, z * 0.005, 4)) ** 1.6 * 55;
+    const lake = smooth(0.45, 0.7, n3(x * 0.011, z * 0.011)) * 7;
+    return (hills + mount - lake) * island + 1.2 - (1 - island) * 14;
+  };
+
+  // Landmark sites: flat, dry, spread out.
+  const KINDS = ["exp-0", "exp-1", "proj-0", "proj-1", "proj-2", "impact", "edu"];
+  const sites = [{ id: "about", x: 0, z: 0 }];
+  for (const id of KINDS) {
+    let best = { id, x: 0, z: 60 };
+    for (let t = 0; t < 800; t++) {
+      const a = rand() * Math.PI * 2, r = 38 + rand() * 72, x = Math.cos(a) * r, z = Math.sin(a) * r, h = raw(x, z);
+      const steep = Math.abs(raw(x + 3, z) - raw(x - 3, z)) + Math.abs(raw(x, z + 3) - raw(x, z - 3));
+      if (h < 2.5 || h > 16 || steep > 3 + t / 100 || sites.some((s) => Math.hypot(s.x - x, s.z - z) < 32)) continue;
+      best = { id, x, z };
+      break;
+    }
+    sites.push(best);
+  }
+  const pads = sites.map((s) => ({ ...s, r: s.id === "about" ? 12 : 9, h: Math.max(2.5, raw(s.x, s.z)) }));
+  const H = (x: number, z: number) => {
+    let h = raw(x, z);
+    for (const p of pads) {
+      const d = Math.hypot(x - p.x, z - p.z);
+      if (d < p.r + 12) h = THREE.MathUtils.lerp(p.h, h, smooth(p.r, p.r + 12, d));
+    }
+    return h;
+  };
+
+  // ---------- trails from the start hill to every site ----------
+  const M = 680, cell = SIZE / M, mask = new Uint8Array(M * M);
+  const stamp = (x: number, z: number) => {
+    const cx = Math.floor((x / SIZE + 0.5) * M), cz = Math.floor((z / SIZE + 0.5) * M);
+    for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) {
+      const u = cx + i, v = cz + j;
+      if (u < 0 || v < 0 || u >= M || v >= M) continue;
+      const k = Math.round(255 * Math.max(0, 1 - (Math.hypot(i, j) * cell) / 1.7));
+      mask[v * M + u] = Math.max(mask[v * M + u], k);
+    }
+  };
+  sites.slice(1).forEach((s, idx) => {
+    const L = Math.hypot(s.x, s.z), nx = -s.z / L, nz = s.x / L;
+    for (let k = 0; k <= L * 2; k++) {
+      const t = k / (L * 2), off = n2(t * 2.5 + idx * 13, 5) * 9 * Math.sin(Math.PI * t);
+      stamp(s.x * t + nx * off, s.z * t + nz * off);
+    }
+  });
+
+  // ---------- land sampling ----------
+  const N = SEG + 1, step = SIZE / SEG, grid = new Float32Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) grid[j * N + i] = H(-SIZE / 2 + i * step, -SIZE / 2 + j * step);
+  const heightAt = (x: number, z: number) => {
+    const fx = (x / SIZE + 0.5) * SEG, fz = (z / SIZE + 0.5) * SEG;
+    if (fx < 0 || fz < 0 || fx >= SEG || fz >= SEG) return -14;
+    const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz, k = iz * N + ix;
+    return (grid[k] * (1 - tx) + grid[k + 1] * tx) * (1 - tz) + (grid[k + N] * (1 - tx) + grid[k + N + 1] * tx) * tz;
+  };
+  const reserved = pads.map((p) => ({ x: p.x, z: p.z, r: p.id === "about" ? 7 : 8 }));
+  const land: Land = {
+    heightAt,
+    slopeAt: (x, z) => Math.hypot(heightAt(x + 1, z) - heightAt(x - 1, z), heightAt(x, z + 1) - heightAt(x, z - 1)) / 2,
+    pathAt: (x, z) => {
+      const u = Math.floor((x / SIZE + 0.5) * M), v = Math.floor((z / SIZE + 0.5) * M);
+      return u < 0 || v < 0 || u >= M || v >= M ? 0 : mask[v * M + u] / 255;
+    },
+    freeAt: (x, z) => reserved.every((r) => Math.hypot(r.x - x, r.z - z) > r.r),
+    grid, noise: n1, rand,
+  };
+
+  // ---------- landscape ----------
   const colliders: Collider[] = [];
-  const spinners: THREE.Object3D[] = [];
-  const spot = (s: Spot) => spots.push(s);
+  const updaters: ((dt: number, t: number, player: THREE.Vector3) => void)[] = [];
+  scene.add(terrainMesh(land, season));
+  const sea = water(land);
+  scene.add(sea.mesh);
+  const g = grass(land, season, mobile ? 70000 : 220000);
+  scene.add(g.mesh);
+  scene.add(...trees(land, season, mobile ? 220 : 340, colliders), ...scatter(land, season, colliders));
+  const sky = clouds(rand, new THREE.Color(time.cloud).multiplyScalar(2));
+  const flock = birds(rand), flies = butterflies(land), motes = pollen(land, mobile ? 700 : 1600, new THREE.Color(time.pollen));
+  scene.add(sky.group, flock.group, flies.group, motes.points);
+  updaters.push((dt, t, p) => (sky.update(dt), flock.update(dt, t), flies.update(dt, t, p)));
 
-  // ---------- ground, grid, boundary, paths ----------
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(RADIUS, 128), new THREE.MeshStandardMaterial({ color: "#070810", roughness: 0.22, metalness: 0.85 }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  const grid = new THREE.Mesh(
-    new THREE.CircleGeometry(RADIUS, 128),
-    new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      vertexShader: /* glsl */ `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-      fragmentShader: /* glsl */ `
-        varying vec3 vW;
-        void main(){
-          vec2 p = vW.xz / 4.0;
-          vec2 gr = abs(fract(p - 0.5) - 0.5) / fwidth(p);
-          float l = 1.0 - min(min(gr.x, gr.y), 1.0);
-          float d = length(vW.xz);
-          vec3 c = mix(vec3(0.25, 0.85, 1.0), vec3(0.83, 1.0, 0.23), smoothstep(10.0, 90.0, d));
-          gl_FragColor = vec4(c * l * 0.22 * smoothstep(${RADIUS.toFixed(1)}, 30.0, d), 1.0);
-        }`,
-    }),
-  );
-  grid.rotation.x = -Math.PI / 2;
-  grid.position.y = 0.01;
-  const edge = new THREE.Mesh(new THREE.TorusGeometry(RADIUS, 0.1, 8, 200), glow("#d4ff3a", 0.7));
-  edge.rotation.x = Math.PI / 2;
-  scene.add(ground, grid, edge);
-  for (let i = 0; i < 4; i++) {
-    const path = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 30), glow(i % 2 ? "#3fd8ff" : "#d4ff3a", 0.12));
-    const a = (i * Math.PI) / 2;
-    path.rotation.set(-Math.PI / 2, 0, a);
-    path.position.set(Math.sin(a) * 25, 0.02, Math.cos(a) * 25);
-    scene.add(path);
-  }
+  // ---------- landmarks ----------
+  const spots: Spot[] = [];
+  const labels: THREE.Sprite[] = [];
+  const put = (o: THREE.Object3D, s: { x: number; z: number }) => {
+    o.position.set(s.x, H(s.x, s.z), s.z);
+    o.rotation.y = Math.atan2(-s.x, -s.z); // face the start hill
+    scene.add(o);
+    o.updateMatrixWorld(true);
+    return o;
+  };
+  const local = (o: THREE.Object3D, x: number, z: number) => o.localToWorld(new THREE.Vector3(x, 0, z));
+  const label = (s: { x: number; z: number }, title: string, sub: string, y: number) => {
+    const l = placeLabel(title, sub);
+    l.position.set(s.x, H(s.x, s.z) + y, s.z);
+    scene.add(l);
+    labels.push(l);
+  };
+  const site = (id: string) => sites.find((s) => s.id === id)!;
 
-  // ---------- center: About / Hire terminal ----------
-  const kiosk = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3, 0.5, 48), shiny);
-  base.receiveShadow = true;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.06, 8, 96), glow("#d4ff3a", 2.5));
-  ring.rotation.x = Math.PI / 2;
-  ring.position.y = 0.3;
-  const screen = sign([["ABOUT ME", 120, "#d4ff3a"], [profile.role.toUpperCase(), 64, "#ffffff"], ["press E to connect", 46, "#9aa1c4"]], 3.4, 1.9);
-  screen.position.set(0, 2.2, 1.1);
-  const post = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.6, 0.3), shiny);
-  post.position.set(0, 1, 0.9);
-  post.castShadow = true;
-  kiosk.add(base, ring, screen, post);
-  kiosk.position.set(0, 0, -2);
-  scene.add(kiosk);
-  colliders.push({ x: 0, z: -2, r: 2.9 });
-  spot({
-    id: "about", label: "About & contact", x: 0, z: 1.5, r: 3.5, color: "#d4ff3a",
+  // Start hill: notice board + signpost.
+  const board = noticeBoard();
+  board.position.set(0, H(0, -3), -3);
+  scene.add(board);
+  colliders.push({ x: -1.5, z: -3, r: 0.3 }, { x: 1.5, z: -3, r: 0.3 });
+  const named: Record<string, string> = {
+    "exp-0": experience[0].company, "exp-1": experience[1].company.split(" ")[0], impact: "Campfire · Impact", edu: "Old Tree · Education",
+    ...Object.fromEntries(projects.map((p, i) => [`proj-${i}`, p.name.split(" ").slice(0, 2).join(" ")])),
+  };
+  const post = signpost(sites.slice(1).map((s) => ({ name: named[s.id], x: s.x, z: s.z })), new THREE.Vector3(4, 0, 1));
+  post.position.set(4, H(4, 1), 1);
+  scene.add(post);
+  colliders.push({ x: 4, z: 1, r: 0.3 });
+  spots.push({
+    id: "about", label: "Notice board · About me", x: 0, z: -1.2, r: 3, color: "#2f6b3a",
     html: `<p class="kicker">ABOUT · ${profile.location}</p><h2>${profile.name}</h2><h3>${profile.role}</h3><p>${profile.bio}</p>
       <div class="links"><a href="${profile.resumePdf}" download>Download resume</a><a href="${profile.github}" target="_blank" rel="noopener">GitHub</a><a href="${profile.linkedin}" target="_blank" rel="noopener">LinkedIn</a><a href="mailto:${profile.email}">Email</a><a href="./">Portfolio</a></div>`,
   });
 
-  // ---------- north: experience towers ----------
+  // Cabins: experience.
   experience.forEach((e, i) => {
-    const x = i ? 15 : -15, z = -60, h = i ? 26 : 36, color = i ? "#ff9a3d" : "#3fd8ff";
-    const tower = new THREE.Group();
-    const tex = windows(color);
-    tex.repeat.set(1.5, h / 14);
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(11, h, 11),
-      new THREE.MeshStandardMaterial({ color: "#0a0c16", roughness: 0.3, metalness: 0.85, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 1.3 }),
-    );
-    body.position.y = h / 2;
-    body.castShadow = body.receiveShadow = true;
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry), new THREE.LineBasicMaterial({ color: new THREE.Color(color).multiplyScalar(2) }));
-    edges.position.y = h / 2;
-    const top = sign([[e.company, 110, "#ffffff"]], 10, 2.2, 1.2);
-    top.position.set(0, h - 2.5, 5.6);
-    const door = sign([[e.role, 72, color], [e.period, 56, "#ffffff"], ["press E", 44, "#9aa1c4"]], 7, 2.6);
-    door.position.set(0, 4.2, 5.6);
-    const pad = new THREE.Mesh(new THREE.RingGeometry(2, 2.3, 64), glow(color, 2.5));
-    pad.rotation.x = -Math.PI / 2;
-    pad.position.set(0, 0.03, 8);
-    tower.add(body, edges, top, door, pad);
-    tower.position.set(x, 0, z);
-    faceCenter(tower);
-    scene.add(tower);
-    const lamp = new THREE.PointLight(color, 60, 30, 1.8);
-    lamp.position.set(x, 4, z + 10);
-    scene.add(lamp);
-    colliders.push({ x, z, r: 7.6 });
-    const p = new THREE.Vector3(0, 0, 8).applyEuler(tower.rotation).add(tower.position);
-    spot({
-      id: `exp-${i}`, label: `${e.company}`, x: p.x, z: p.z, r: 3.2, color,
+    const s = site(`exp-${i}`), c = cabin(["#4f6475", "#8e3b2f"][i]);
+    put(c.group, s);
+    const sg = sign([[e.company, 110], [e.role, 64], [e.period, 54]], 3.2, 1.6);
+    sg.position.set(4.3, 0, 4.6);
+    c.group.add(sg);
+    const sm = smoke(c.group.localToWorld(c.chimney.clone()));
+    scene.add(sm.group);
+    updaters.push((_, t) => sm.update(t));
+    colliders.push({ x: s.x, z: s.z, r: 3.7 });
+    const p = local(c.group, 0, 6.5);
+    label(s, e.company, "experience", 9);
+    spots.push({
+      id: `exp-${i}`, label: `${e.company} cabin`, x: p.x, z: p.z, r: 3, color: "#8b5e3c",
       html: `<p class="kicker">EXPERIENCE · ${e.period} · ${e.location}</p><h2>${e.role}</h2><h3>${e.company}</h3><p>${e.summary}</p>${list(e.highlights)}${chips(e.stack)}`,
     });
   });
 
-  // ---------- east: project pedestals with holographic architecture ----------
-  projects.forEach((p, i) => {
-    const color = ["#d4ff3a", "#3fd8ff", "#ff5fd2"][i];
-    const g = new THREE.Group();
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.5, 0.7, 48), shiny);
-    ped.position.y = 0.35;
-    ped.castShadow = ped.receiveShadow = true;
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.05, 8, 96), glow(color, 2.5));
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.72;
-    const holo = new THREE.Group();
-    const pts: THREE.Vector3[] = [];
-    p.flow.forEach((step, k) => {
-      const a = (k / p.flow.length) * Math.PI * 2;
-      const v = new THREE.Vector3(Math.cos(a) * 1.7, 1.6 + k * 0.55, Math.sin(a) * 1.7);
-      pts.push(v);
-      const node = new THREE.Mesh(new THREE.OctahedronGeometry(0.22), glow(color, 2));
-      node.position.copy(v);
-      const l = label(step, "#ffffff", 0.32);
-      l.position.copy(v).add(new THREE.Vector3(0, 0.35, 0));
-      holo.add(node, l);
-    });
-    holo.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.5) })));
-    spinners.push(holo);
-    const title = sign([[p.name, 80, "#ffffff"], [p.metric ?? "", 96, color], ["press E", 44, "#9aa1c4"]], 8, 3.2);
-    title.position.set(0, 6.2, 0);
-    g.add(ped, rim, holo, title);
-    const a = -0.45 + i * 0.45;
-    g.position.set(Math.cos(a) * 52, 0, Math.sin(a) * 52);
-    faceCenter(g);
-    holo.rotation.y = 0;
-    scene.add(g);
-    colliders.push({ x: g.position.x, z: g.position.z, r: 2.6 });
-    const front = new THREE.Vector3(0, 0, 3.6).applyEuler(g.rotation).add(g.position);
-    spot({
-      id: `proj-${i}`, label: p.name, x: front.x, z: front.z, r: 3.2, color,
-      html: `<p class="kicker">PROJECT · ${p.metric ?? ""}</p><h2>${p.name}</h2><h3>${p.tagline}</h3><p>${p.description}</p>
-        <div class="flow">${p.flow.map((f) => `<span>${f}</span>`).join("<i>→</i>")}</div>${list(p.highlights)}${chips(p.stack)}`,
+  // Windmills: projects.
+  projects.forEach((pr, i) => {
+    const s = site(`proj-${i}`), w = windmill(["#8e3b2f", "#3f5f7a", "#5f7a3f"][i]);
+    put(w.group, s);
+    const sg = sign([[pr.name, 84], [pr.metric ?? "", 96]], 3.6, 1.5);
+    sg.position.set(4, 0, 3.6);
+    w.group.add(sg);
+    updaters.push((dt) => (w.blades.rotation.z += dt * (0.6 + i * 0.15)));
+    colliders.push({ x: s.x, z: s.z, r: 2.6 });
+    const p = local(w.group, 0, 5);
+    label(s, pr.name, `project · ${pr.metric ?? ""}`, 14);
+    spots.push({
+      id: `proj-${i}`, label: pr.name, x: p.x, z: p.z, r: 3, color: "#3f5f7a",
+      html: `<p class="kicker">PROJECT · ${pr.metric ?? ""}</p><h2>${pr.name}</h2><h3>${pr.tagline}</h3><p>${pr.description}</p>
+        <div class="flow">${pr.flow.map((f) => `<span>${f}</span>`).join("<i>→</i>")}</div>${list(pr.highlights)}${chips(pr.stack)}`,
     });
   });
 
-  // ---------- west: impact pillars ----------
-  const impact = new THREE.Group();
-  stats.forEach((s, i) => {
-    const h = 7 + i * 1.5, color = GROUP_COLORS[i];
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(2.4, h, 2.4), new THREE.MeshStandardMaterial({ color: "#0a0c16", roughness: 0.3, metalness: 0.9 }));
-    pillar.position.set((i - 1.5) * 5, h / 2, 0);
-    pillar.castShadow = true;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.25, 2.5), glow(color, 2.5));
-    cap.position.set(pillar.position.x, h, 0);
-    const txt = sign([[s.value, 150, color], [s.label, 54, "#ffffff"]], 4.6, 2.4);
-    txt.position.set(pillar.position.x, h + 2, 0);
-    impact.add(pillar, cap, txt);
-  });
-  impact.position.set(-58, 0, 0);
-  faceCenter(impact);
-  scene.add(impact);
-  for (let i = 0; i < 4; i++) colliders.push({ x: -58, z: (i - 1.5) * -5, r: 1.8 });
-  spot({
-    id: "impact", label: "Impact", x: -50, z: 0, r: 4, color: "#ff5fd2",
-    html: `<p class="kicker">IMPACT</p><h2>Numbers that shipped</h2><div class="stats">${stats.map((s) => `<div><b>${s.value}</b>${s.label}<small>${s.note}</small></div>`).join("")}</div>`,
-  });
-
-  // ---------- south: education arch ----------
-  const arch = new THREE.Group();
-  for (const x of [-4, 4]) {
-    const pil = new THREE.Mesh(new THREE.BoxGeometry(1, 7, 1), shiny);
-    pil.position.set(x, 3.5, 0);
-    pil.castShadow = true;
-    arch.add(pil);
+  // Campfire + standing stones: impact.
+  {
+    const s = site("impact"), fire = campfire();
+    put(fire.group, s);
+    stats.forEach((st, i) => {
+      const a = -0.75 + i * 0.5, rock = stone([[st.value, 200], [st.label, 62]]);
+      rock.position.set(Math.sin(a) * 5, 0, -Math.cos(a) * 5);
+      rock.rotation.y = -a;
+      fire.group.add(rock);
+      fire.group.updateMatrixWorld(true);
+      const wp = rock.getWorldPosition(new THREE.Vector3());
+      colliders.push({ x: wp.x, z: wp.z, r: 1.1 });
+    });
+    colliders.push({ x: s.x, z: s.z, r: 1.2 });
+    updaters.push((_, t) => {
+      fire.flames.forEach((f, k) => f.scale.set(1, 0.85 + Math.sin(t * (9 + k * 3)) * 0.15 + Math.random() * 0.1, 1));
+      fire.light.intensity = 22 + Math.sin(t * 13) * 4 + Math.random() * 4;
+    });
+    const p = local(fire.group, 0, 3);
+    label(s, "Campfire", "impact", 6);
+    spots.push({
+      id: "impact", label: "Campfire · Impact", x: p.x, z: p.z, r: 3.2, color: "#ff8a3d",
+      html: `<p class="kicker">IMPACT</p><h2>Numbers that shipped</h2><div class="stats">${stats.map((x) => `<div><b>${x.value}</b>${x.label}<small>${x.note}</small></div>`).join("")}</div>`,
+    });
   }
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.5, 1.2), glow("#3fd8ff", 1.8));
-  beam.position.y = 7.2;
-  const eduSign = sign([["EDUCATION", 110, "#3fd8ff"], ["press E", 44, "#9aa1c4"]], 7, 1.8);
-  eduSign.position.set(0, 9, 0);
-  arch.add(beam, eduSign);
-  arch.position.set(0, 0, 56);
-  faceCenter(arch);
-  scene.add(arch);
-  colliders.push({ x: -4, z: 56, r: 0.9 }, { x: 4, z: 56, r: 0.9 });
-  spot({
-    id: "edu", label: "Education", x: 0, z: 56, r: 3.5, color: "#3fd8ff",
-    html: `<p class="kicker">EDUCATION</p><h2>Computer applications</h2>${education.map((e) => `<div class="edu"><b>${e.degree}</b><span>${e.institution} · ${e.location} · ${e.period}</span></div>`).join("")}`,
-  });
 
-  // ---------- skill orbs, one zone per group (diagonals) ----------
+  // Old tree: education.
+  {
+    const s = site("edu"), tree = bigTree(season.leaves[0]);
+    put(tree, s);
+    const sg = sign([["EDUCATION", 120], ["press E", 60]], 3, 1.3);
+    sg.position.set(0, 0, 3.6);
+    tree.add(sg);
+    colliders.push({ x: s.x, z: s.z, r: 2 });
+    const p = local(tree, 0, 5);
+    label(s, "Old Tree", "education", 20);
+    spots.push({
+      id: "edu", label: "Old Tree · Education", x: p.x, z: p.z, r: 3, color: "#2f6b3a",
+      html: `<p class="kicker">EDUCATION</p><h2>Computer applications</h2>${education.map((e) => `<div class="edu"><b>${e.degree}</b><span>${e.institution} · ${e.location} · ${e.period}</span></div>`).join("")}`,
+    });
+  }
+
+  // ---------- skill wildflowers ----------
+  const skills: Skill[] = [];
+  const stemMat = new THREE.MeshStandardMaterial({ color: "#3f7a2f" });
+  const heart = new THREE.MeshStandardMaterial({ color: "#ffe066", emissive: "#ffcc33", emissiveIntensity: 1 });
+  const petalGeo = new THREE.SphereGeometry(0.17, 10, 8).scale(1, 0.28, 0.55);
   skillGroups.forEach((grp, gi) => {
     const color = GROUP_COLORS[gi];
-    const base = -Math.PI * 0.75 + gi * (Math.PI / 2); // NW, NE, SE, SW
-    const zoneSign = sign([[grp.name, 120, color], ["skill zone", 48, "#9aa1c4"]], 9, 2.4, 1);
-    zoneSign.position.set(Math.cos(base) * 40, 9, Math.sin(base) * 40);
-    faceCenter(zoneSign);
-    scene.add(zoneSign);
-    const core = glow(color, 2.2);
+    const petal = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.55, roughness: 0.5 });
     for (const name of grp.items) {
       let x = 0, z = 0;
-      for (let t = 0; t < 200; t++) {
-        const a = base + (rand() - 0.5) * 1.1, r = 22 + rand() * 62;
+      for (let t = 0; t < 600; t++) {
+        const a = rand() * Math.PI * 2, r = 14 + Math.sqrt(rand()) * 115;
         x = Math.cos(a) * r;
         z = Math.sin(a) * r;
-        if (skills.every((s) => Math.hypot(s.x - x, s.z - z) > 6) && colliders.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + 3)) break;
+        const h = heightAt(x, z);
+        if (h > 1 && h < 24 && land.slopeAt(x, z) < 0.6 && land.freeAt(x, z) && sites.every((s) => Math.hypot(s.x - x, s.z - z) > 10) &&
+          skills.every((s) => Math.hypot(s.x - x, s.z - z) > 8) && colliders.every((c) => Math.hypot(c.x - x, c.z - z) > c.r + 1.5)) break;
       }
       const obj = new THREE.Group();
-      const gem = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 0), core);
-      gem.castShadow = true;
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.03, 8, 48), core);
-      const tag = label(name, color);
-      tag.position.y = 1.2;
-      obj.add(gem, halo, tag);
-      obj.position.set(x, 1.3, z);
-      const beamMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.12, 0.12, 30, 8, 1, true),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.5), transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
-      );
-      beamMesh.position.set(x, 15, z);
-      scene.add(obj, beamMesh);
-      skills.push({ name, group: gi, obj, beam: beamMesh, x, z });
+      obj.add(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.75, 5).translate(0, 0.37, 0), stemMat));
+      const head = new THREE.Group();
+      head.position.y = 0.78;
+      for (let k = 0; k < 6; k++) {
+        const p = new THREE.Mesh(petalGeo, petal);
+        p.position.set(Math.cos((k / 6) * Math.PI * 2) * 0.17, 0, Math.sin((k / 6) * Math.PI * 2) * 0.17);
+        p.rotation.y = -(k / 6) * Math.PI * 2;
+        head.add(p);
+      }
+      head.add(new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), heart));
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff(), color, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+      glow.scale.setScalar(1.8);
+      glow.position.y = 0.8;
+      const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: placeLabel(name, grp.name).material.map, transparent: true, depthWrite: false, color: new THREE.Color(2, 2, 2) }));
+      tag.scale.set(2.8, 0.6, 1);
+      tag.position.y = 1.7;
+      obj.add(head, glow, tag);
+      obj.position.set(x, heightAt(x, z), z);
+      obj.scale.setScalar(1.4);
+      scene.add(obj);
+      skills.push({ name, group: gi, obj, label: tag, x, z });
     }
   });
 
-  // ---------- background skyline beyond the platform ----------
-  const sky = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ color: "#05060c", roughness: 0.5, metalness: 0.8, emissive: "#ffffff", emissiveMap: (() => { const t = windows("#d4ff3a"); t.repeat.set(2, 4); return t; })(), emissiveIntensity: 0.9 }),
-    160,
-  );
-  const m = new THREE.Matrix4();
-  for (let i = 0; i < 160; i++) {
-    const a = rand() * Math.PI * 2, r = 125 + rand() * 110, h = 20 + rand() * 90, w = 6 + rand() * 12;
-    m.compose(new THREE.Vector3(Math.cos(a) * r, h / 2 - 25, Math.sin(a) * r), new THREE.Quaternion(), new THREE.Vector3(w, h, w));
-    sky.setMatrixAt(i, m);
+  // ---------- minimap image ----------
+  const map = Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
+  {
+    const mg = map.getContext("2d")!, img = mg.createImageData(256, 256), c = new THREE.Color();
+    const deep = new THREE.Color("#1f5f7a"), sand = new THREE.Color("#d9c799"), rock = new THREE.Color("#8a857b"), dirt = new THREE.Color("#9a7a50");
+    for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
+      const x = (i / 256 - 0.5) * SIZE, z = (j / 256 - 0.5) * SIZE, h = heightAt(x, z);
+      if (h < 0) c.set("#4a9bb5").lerp(deep, Math.min(1, -h / 6));
+      else c.set(season.ground[0]).lerp(sand, smooth(1.4, 0.6, h)).lerp(rock, smooth(14, 30, h)).lerp(dirt, land.pathAt(x, z));
+      const k = (j * 256 + i) * 4;
+      img.data.set([c.r * 255, c.g * 255, c.b * 255, 255], k);
+    }
+    mg.putImageData(img, 0, 0);
   }
-  scene.add(sky);
 
-  // ---------- drifting motes ----------
-  const N = 2500, mp = new Float32Array(N * 3);
-  for (let i = 0; i < N; i++) mp.set([(rand() - 0.5) * 190, rand() * 22, (rand() - 0.5) * 190], i * 3);
-  const motesU = { uTime: { value: 0 }, uPixel: { value: 1 } };
-  const motes = new THREE.Points(
-    new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(mp, 3)),
-    new THREE.ShaderMaterial({
-      uniforms: motesU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      vertexShader: /* glsl */ `uniform float uTime, uPixel; varying float vA;
-        void main(){ vec3 p = position; p.y = mod(p.y + uTime * 0.4, 22.0); p.x += sin(uTime * 0.3 + position.z) * 0.8;
-          vA = 0.4 + 0.6 * sin(uTime * 2.0 + position.x);
-          vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = uPixel * 60.0 / -mv.z; }`,
-      fragmentShader: /* glsl */ `varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard; gl_FragColor = vec4(vec3(0.6, 0.9, 1.0) * smoothstep(0.5, 0.0, d) * vA, 1.0); }`,
-    }),
-  );
-  motes.frustumCulled = false;
-  scene.add(motes);
-
-  function update(dt: number, time: number, pixel: number) {
-    motesU.uTime.value = time;
-    motesU.uPixel.value = pixel;
-    for (const s of spinners) s.rotation.y += dt * 0.4;
+  function update(dt: number, t: number, player: THREE.Vector3, pixel: number) {
+    windTime.value = t;
+    g.uniforms.uTime.value = t;
+    sea.uniforms.uTime.value = t;
+    motes.uniforms.uTime.value = t;
+    motes.uniforms.uPixel.value = pixel;
+    for (const u of updaters) u(dt, t, player);
     for (const s of skills) {
       if (s.got) continue;
-      s.obj.position.y = 1.3 + Math.sin(time * 2 + s.x) * 0.15;
-      s.obj.children[0].rotation.y += dt * 1.5;
-      s.obj.children[1].rotation.x = time * 1.2 + s.z;
+      s.obj.children[1].rotation.y += dt * 0.6;
+      s.label.material.opacity = smooth(28, 10, Math.hypot(player.x - s.x, player.z - s.z));
+      (s.obj.children[2] as THREE.Sprite).material.opacity = 0.4 + Math.sin(t * 2.5 + s.x) * 0.2;
     }
   }
 
-  return { spots, skills, colliders, update };
+  return { spots, skills, colliders, land, season, time, labels, map, grassUniforms: g.uniforms, sea: sea.uniforms, spawnButterfly: flies.spawn, update };
 }

@@ -1,83 +1,86 @@
-// Procedural humanoid (no external model) with walk/run/jump/idle animation. Faces +z.
+// Procedural hiker (no external model) with walk/run/jump/idle animation. Faces +z.
 import * as THREE from "three";
 
 export function createCharacter() {
-  const suit = new THREE.MeshStandardMaterial({ color: "#1c2030", roughness: 0.35, metalness: 0.65 });
-  const cloth = new THREE.MeshStandardMaterial({ color: "#2b3150", roughness: 0.8, metalness: 0.1 });
-  const trim = new THREE.MeshStandardMaterial({ color: "#d4ff3a", emissive: "#d4ff3a", emissiveIntensity: 1.6 });
-  const visorMat = new THREE.MeshStandardMaterial({ color: "#05080f", emissive: "#3fd8ff", emissiveIntensity: 1.1, roughness: 0.05, metalness: 1 });
+  const mat = (color: string, roughness = 0.8) => new THREE.MeshStandardMaterial({ color, roughness });
+  const skin = mat("#b07a52", 0.6), hair = mat("#1d1712", 0.9), shirt = mat("#d6cfc0"), jeans = mat("#34476b"), shoe = mat("#3a2a20"), pack = mat("#7a5a2e"), strap = mat("#4a3420");
 
-  const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.castShadow = true;
-    return m;
+  const mesh = (geo: THREE.BufferGeometry, m: THREE.Material) => {
+    const o = new THREE.Mesh(geo, m);
+    o.castShadow = true;
+    return o;
   };
-  const cap = (r: number, len: number, mat: THREE.Material = suit) => mesh(new THREE.CapsuleGeometry(r, len, 6, 14), mat);
+  const cap = (r: number, len: number, m: THREE.Material) => mesh(new THREE.CapsuleGeometry(r, len, 6, 14), m);
 
   const root = new THREE.Group();
   const hips = new THREE.Group();
   hips.position.y = 0.95;
   root.add(hips);
 
-  const torso = cap(0.21, 0.4, cloth);
+  const torso = cap(0.2, 0.38, shirt);
   torso.position.y = 0.36;
-  torso.scale.set(1.15, 1, 0.8);
-  const chest = mesh(new THREE.BoxGeometry(0.34, 0.045, 0.02), trim);
-  chest.position.set(0, 0.5, 0.17);
-  const pack = mesh(new THREE.BoxGeometry(0.32, 0.4, 0.14), suit);
-  pack.position.set(0, 0.42, -0.2);
-  const packGlow = mesh(new THREE.BoxGeometry(0.04, 0.3, 0.02), trim);
-  packGlow.position.set(0, 0.42, -0.28);
-  hips.add(torso, chest, pack, packGlow);
+  torso.scale.set(1.15, 1, 0.75);
+  const bag = mesh(new THREE.BoxGeometry(0.32, 0.42, 0.18), pack);
+  bag.position.set(0, 0.42, -0.21);
+  const roll = mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.36, 10).rotateZ(Math.PI / 2), mat("#4f6b3a"));
+  roll.position.set(0, 0.68, -0.22);
+  hips.add(torso, bag, roll);
+  for (const x of [-0.1, 0.1]) {
+    const s = mesh(new THREE.BoxGeometry(0.04, 0.42, 0.02), strap);
+    s.position.set(x, 0.44, 0.15);
+    hips.add(s);
+  }
 
   const head = new THREE.Group();
-  head.position.y = 0.92;
-  const skull = mesh(new THREE.SphereGeometry(0.17, 28, 18), suit);
-  const visor = mesh(new THREE.SphereGeometry(0.15, 28, 18), visorMat);
-  visor.scale.set(1.02, 0.55, 0.85);
-  visor.position.set(0, 0.01, 0.07);
-  const ear = mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.36, 16), trim);
-  ear.rotation.z = Math.PI / 2;
-  head.add(skull, visor, ear);
-  hips.add(head);
+  head.position.y = 0.9;
+  const skull = mesh(new THREE.SphereGeometry(0.16, 28, 18), skin);
+  skull.scale.set(0.95, 1.05, 1);
+  const hairTop = mesh(new THREE.SphereGeometry(0.168, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.55), hair);
+  hairTop.rotation.x = -0.25;
+  hairTop.position.y = 0.02;
+  const nose = mesh(new THREE.SphereGeometry(0.025, 8, 6), skin);
+  nose.position.set(0, -0.01, 0.16);
+  head.add(skull, hairTop, nose);
+  for (const x of [-0.055, 0.055]) {
+    const eye = mesh(new THREE.SphereGeometry(0.018, 8, 6), hair);
+    eye.position.set(x, 0.02, 0.145);
+    head.add(eye);
+  }
+  const neck = cap(0.06, 0.06, skin);
+  neck.position.y = 0.76;
+  hips.add(head, neck);
 
   // Two-joint limb: returns [upper pivot, lower pivot].
-  const limb = (parent: THREE.Object3D, x: number, y: number, l1: number, l2: number, r: number, mat: THREE.Material) => {
+  const limb = (x: number, y: number, l1: number, l2: number, r: number, upper: THREE.Material, lower: THREE.Material) => {
     const j1 = new THREE.Group();
     j1.position.set(x, y, 0);
-    const a = cap(r, l1 - r, mat);
+    const a = cap(r, l1 - r, upper);
     a.position.y = -l1 / 2;
     const j2 = new THREE.Group();
     j2.position.y = -l1;
-    const b = cap(r * 0.88, l2 - r, mat);
+    const b = cap(r * 0.88, l2 - r, lower);
     b.position.y = -l2 / 2;
     j2.add(b);
     j1.add(a, j2);
-    parent.add(j1);
+    hips.add(j1);
     return [j1, j2] as const;
   };
-  const legL = limb(hips, 0.11, 0, 0.46, 0.46, 0.085, cloth);
-  const legR = limb(hips, -0.11, 0, 0.46, 0.46, 0.085, cloth);
+  const legL = limb(0.11, 0, 0.46, 0.46, 0.085, jeans, jeans);
+  const legR = limb(-0.11, 0, 0.46, 0.46, 0.085, jeans, jeans);
   for (const [, knee] of [legL, legR]) {
-    const foot = mesh(new THREE.BoxGeometry(0.13, 0.08, 0.26), suit);
+    const foot = mesh(new THREE.BoxGeometry(0.13, 0.09, 0.27), shoe);
     foot.position.set(0, -0.48, 0.05);
-    const glow = mesh(new THREE.BoxGeometry(0.135, 0.02, 0.2), trim);
-    glow.position.set(0, -0.515, 0.05);
-    knee.add(foot, glow);
+    knee.add(foot);
   }
-  const armL = limb(hips, 0.3, 0.62, 0.3, 0.3, 0.06, suit);
-  const armR = limb(hips, -0.3, 0.62, 0.3, 0.3, 0.06, suit);
-  for (const [, elbow] of [armL, armR]) {
-    const cuff = mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.05, 12), trim);
-    cuff.position.y = -0.22;
-    elbow.add(cuff);
-  }
+  const armL = limb(0.29, 0.6, 0.3, 0.3, 0.06, shirt, skin);
+  const armR = limb(-0.29, 0.6, 0.3, 0.3, 0.06, shirt, skin);
 
   let phase = 0;
   const ease = (o: THREE.Object3D, axis: "x" | "z", v: number, k: number) => (o.rotation[axis] += (v - o.rotation[axis]) * k);
 
-  // move: 0 idle … 1 full run.
+  // move: 0 idle … 1 full run. Returns true on each footstep.
   function update(dt: number, move: number, air: boolean, time: number) {
+    const prev = Math.sin(phase);
     phase += dt * (5 + move * 6) * (move > 0.05 ? 1 : 0);
     const s = Math.sin(phase), amp = 0.2 + move * 0.6, k = 1 - Math.exp(-dt * 14);
     if (air) {
@@ -99,8 +102,9 @@ export function createCharacter() {
     ease(armL[1], "x", -0.25 - move * 0.9, k);
     ease(armR[1], "x", -0.25 - move * 0.9, k);
     hips.position.y = 0.95 + (air ? 0 : Math.abs(Math.cos(phase)) * 0.06 * amp * (move > 0.05 ? 1 : 0)) + Math.sin(time * 1.6) * 0.008;
-    hips.rotation.x += (move * 0.18 - hips.rotation.x) * k;
+    hips.rotation.x += (move * 0.15 - hips.rotation.x) * k;
     head.rotation.x = -hips.rotation.x * 0.6;
+    return !air && move > 0.05 && Math.sign(prev) !== Math.sign(s);
   }
 
   return { root, update };
