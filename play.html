@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-    <title>THE PROMPT — a game by Deepanshu Lakde</title>
-    <meta name="description" content="You are a prompt. Fly through Deepanshu Lakde's AI stack and come back as an answer." />
+    <title>THE STACK — explore Deepanshu Lakde's world</title>
+    <meta name="description" content="A 3D game resume: walk through Deepanshu Lakde's experience, projects and skills." />
     <meta name="theme-color" content="#030308" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23d4ff3a'/%3E%3Cstop offset='1' stop-color='%23d4ff3a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2307080a'/%3E%3Ctext x='50%25' y='56%25' text-anchor='middle' dominant-baseline='middle' font-family='Arial' font-weight='700' font-size='28' fill='url(%23g)'%3EDL%3C/text%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -14,46 +14,34 @@
   <body>
     <canvas id="gl"></canvas>
 
-    <!-- Intro: the player's question becomes the character -->
-    <section id="intro" class="panel">
+    <section id="intro" class="intro">
       <p class="eyebrow">an interactive resume · Deepanshu Lakde</p>
-      <h1 class="title">THE PROMPT</h1>
-      <p class="lede">You are a prompt. Travel through an AI engineer's production stack and return as an answer.</p>
-      <form id="ask" autocomplete="off">
-        <span class="caret">&gt;</span>
-        <input id="q" maxlength="80" placeholder="Why should we hire Deepanshu?" aria-label="Your question" />
-        <button type="submit">Send ↵</button>
-      </form>
-      <p class="keys">Steer: mouse / touch / WASD · Boost: hold Space or tap-hold · Mute: M</p>
+      <h1 class="title">THE STACK</h1>
+      <p class="lede">Walk through an AI engineer's world. Find every skill, visit every job and project.</p>
+      <button id="enter" disabled>Loading world…</button>
+      <p class="keys">WASD move · Shift run · Space jump · Mouse look · E interact</p>
+      <p class="skip">Short on time? <a id="skipPdf" download>Download the resume</a></p>
     </section>
 
-    <!-- HUD -->
     <div id="hud" hidden>
-      <div class="hud__stage">
-        <span id="stageIdx" class="mono"></span>
-        <strong id="stageName"></strong>
-        <span id="stageSub"></span>
+      <div class="obj">
+        <span class="mono">OBJECTIVE</span>
+        <b>Skills <span id="skillCount">0</span> · Places <span id="placeCount">0</span></b>
       </div>
-      <div class="hud__meters mono">
-        <div class="meter"><label>TOKEN BUDGET</label><div class="bar"><i id="tokenBar"></i></div></div>
-        <div class="row"><label>RECORDS</label><b id="records">0</b></div>
-        <div class="row"><label>LATENCY</label><b id="latency">1100ms</b></div>
-        <div class="row"><label>COVERAGE</label><b id="coverage">0%</b></div>
-      </div>
-      <div id="prompt" class="hud__prompt mono"></div>
+      <aside id="skills" class="skills"></aside>
+      <canvas id="map" width="180" height="180"></canvas>
+      <div id="prompt" class="prompt" hidden></div>
       <div id="toasts"></div>
+      <div id="stick" hidden><i></i></div>
+      <div class="touch">
+        <button id="btnE">E</button>
+        <button id="btnJump">⤒</button>
+      </div>
     </div>
 
-    <!-- Finale -->
-    <section id="answer" class="panel" hidden>
-      <p class="mono status">HTTP/1.1 <b>200 OK</b> · <span id="took"></span></p>
-      <p class="mono q" id="answerQ"></p>
-      <h2 id="answerName"></h2>
-      <p id="answerBio"></p>
-      <ul id="answerStats" class="stats"></ul>
-      <p class="mono grade">response quality: <b id="grade"></b></p>
-      <div class="links" id="answerLinks"></div>
-      <button id="again" class="ghost">↻ Ask another question</button>
+    <section id="panel" class="panel" hidden>
+      <div id="panelBody"></div>
+      <button id="panelClose" class="ghost">Close · E</button>
     </section>
 
     <button id="mute" class="mute mono" hidden aria-label="Toggle sound">SOUND ON</button>

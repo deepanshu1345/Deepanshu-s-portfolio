@@ -1,88 +1,10 @@
-// Visual building blocks: particle tunnel, nebula sky, post stack, text textures, name morph.
+// Visual building blocks: nebula sky, post stack, text textures, name morph.
 import * as THREE from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-
-const DEPTH = 420; // tunnel length that wraps around the camera
-
-// Shared tunnel vertex logic; LINES variant stretches each particle into a speed streak.
-const tunnelVert = /* glsl */ `
-  attribute vec4 aSeed; // angle, depth, radius jitter, color mix
-  #ifdef LINES
-  attribute float aEnd;
-  #endif
-  uniform float uTime, uCamZ, uPixel, uStreak;
-  varying float vMix, vFade;
-  void main() {
-    float local = mod(uCamZ + 20.0 + aSeed.y * ${DEPTH.toFixed(1)}, ${DEPTH.toFixed(1)});
-    float z = uCamZ + 20.0 - local;
-    float a = aSeed.x + uTime * 0.05 * (aSeed.z - 0.5) + sin(z * 0.02) * 0.4;
-    float r = 7.5 + aSeed.z * 7.0 + sin(z * 0.045 + aSeed.x * 3.0) * 1.6;
-    vec3 p = vec3(cos(a) * r, sin(a) * r * 0.75, z);
-    #ifdef LINES
-    p.z += aEnd * uStreak;
-    #endif
-    vMix = aSeed.w;
-    vFade = smoothstep(${DEPTH.toFixed(1)}, ${(DEPTH * 0.55).toFixed(1)}, local) * smoothstep(0.0, 18.0, local);
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    gl_Position = projectionMatrix * mv;
-    gl_PointSize = (0.6 + step(0.985, aSeed.w) * 2.2) * uPixel * 55.0 / -mv.z;
-  }
-`;
-
-const tunnelFrag = /* glsl */ `
-  uniform vec3 uColA, uColB;
-  varying float vMix, vFade;
-  void main() {
-    #ifndef LINES
-    float d = length(gl_PointCoord - 0.5);
-    if (d > 0.5) discard;
-    float s = smoothstep(0.5, 0.0, d);
-    #else
-    float s = 0.55;
-    #endif
-    vec3 c = mix(uColA, uColB, vMix) * (1.0 + step(0.985, vMix) * 3.0);
-    gl_FragColor = vec4(c * s * vFade, s * vFade);
-  }
-`;
-
-export function createTunnel(count: number, streaks: number) {
-  const uniforms = {
-    uTime: { value: 0 }, uCamZ: { value: 0 }, uPixel: { value: 1 }, uStreak: { value: 2 },
-    uColA: { value: new THREE.Color() }, uColB: { value: new THREE.Color() },
-  };
-  const seed = (n: number, per: number) => {
-    const a = new Float32Array(n * per * 4);
-    for (let i = 0; i < n; i++) {
-      const s = [Math.random() * Math.PI * 2, Math.random(), Math.random(), Math.random()];
-      for (let k = 0; k < per; k++) a.set(s, (i * per + k) * 4);
-    }
-    return new THREE.BufferAttribute(a, 4);
-  };
-  const mat = (lines: boolean) =>
-    new THREE.ShaderMaterial({
-      uniforms, vertexShader: tunnelVert, fragmentShader: tunnelFrag, defines: lines ? { LINES: "" } : {},
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    });
-
-  const pg = new THREE.BufferGeometry();
-  pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-  pg.setAttribute("aSeed", seed(count, 1));
-  const points = new THREE.Points(pg, mat(false));
-
-  const lg = new THREE.BufferGeometry();
-  lg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(streaks * 6), 3));
-  lg.setAttribute("aSeed", seed(streaks, 2));
-  lg.setAttribute("aEnd", new THREE.BufferAttribute(new Float32Array(streaks * 2).map((_, i) => i % 2), 1));
-  const lines = new THREE.LineSegments(lg, mat(true));
-
-  for (const o of [points, lines]) o.frustumCulled = false;
-  const group = new THREE.Group().add(points, lines);
-  return { group, uniforms };
-}
 
 // Procedural nebula + stars on a camera-following sphere.
 export function createSky() {

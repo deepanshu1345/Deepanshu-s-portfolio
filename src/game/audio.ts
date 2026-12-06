@@ -53,11 +53,6 @@ export class Sfx {
     o.stop(t + dur);
   }
 
-  hit() {
-    this.blip(110, 0.35, "square", 0.3);
-    this.blip(70, 0.5, "sawtooth", 0.25);
-  }
-
   chord() {
     [440, 554, 659, 880].forEach((f, i) => setTimeout(() => this.blip(f, 1.2, "triangle", 0.12), i * 90));
   }
