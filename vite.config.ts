@@ -6,5 +6,8 @@ export default defineConfig({
   base: "./",
   plugins: [react()],
   optimizeDeps: { exclude: ["@huggingface/transformers"] }, // keep ONNX wasm loading intact
-  build: { chunkSizeWarningLimit: 7000 }, // big AI chunks are lazy-loaded
+  build: {
+    chunkSizeWarningLimit: 7000, // big AI chunks are lazy-loaded
+    rollupOptions: { input: { main: "index.html", play: "play.html" } }, // play.html = 3D game
+  },
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileText, Sparkles } from "lucide-react";
+import { FileText, Gamepad2, Sparkles } from "lucide-react";
 import { profile } from "../data/resume.ts";
 import type { OpenChat } from "../App.tsx";
 
@@ -39,6 +39,9 @@ export default function Navbar({ openChat }: { openChat: OpenChat }) {
         ))}
       </nav>
       <div className="nav__actions">
+        <a className="btn btn--ghost btn--sm" href="play.html">
+          <Gamepad2 size={15} /> <span className="hide-sm">Play</span>
+        </a>
         <a className="btn btn--ghost btn--sm" href={profile.resumePdf} download>
           <FileText size={15} /> <span className="hide-sm">Resume</span>
         </a>
