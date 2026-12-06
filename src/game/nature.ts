@@ -22,6 +22,14 @@ export interface Land {
   rand: () => number;
 }
 
+// 3D value noise for shaders.
+const VN = /* glsl */ `
+  float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+  float vn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+               mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+`;
+
 export function terrainMesh(land: Land, season: Season) {
   const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG).rotateX(-Math.PI / 2);
   const p = geo.attributes.position as THREE.BufferAttribute;
@@ -42,7 +50,24 @@ export function terrainMesh(land: Land, season: Season) {
     col.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  // Close-up detail: multi-scale colour breakup and a derivative bump, faded with distance.
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = "varying vec3 vTW;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvTW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    sh.fragmentShader = "varying vec3 vTW;\n" + VN + sh.fragmentShader
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        diffuseColor.rgb *= 0.88 + 0.24 * (vn(vTW * 0.12) * 0.65 + vn(vTW * 0.7) * 0.35);`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        {
+          float fade = 1.0 - smoothstep(10.0, 45.0, length(vViewPosition));
+          float bh = (vn(vTW * 3.0) * 0.5 + vn(vTW * 9.0) * 0.5) * 0.05 * fade;
+          vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+          vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+          float det = dot(sx, r1);
+          normal = normalize(abs(det) * normal - sign(det) * (dFdx(bh) * r1 + dFdy(bh) * r2));
+        }`);
+  };
+  const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -57,7 +82,7 @@ export function water(land: Land) {
   depth.needsUpdate = true;
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
     uTime: { value: 0 }, uSize: { value: SIZE }, uDepth: { value: null },
-    uSunDir: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Color() }, uSky: { value: new THREE.Color() },
+    uSunDir: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Color() }, uSky: { value: new THREE.Color() }, uZenith: { value: new THREE.Color() },
     uDeep: { value: new THREE.Color("#0f4a63") }, uShallow: { value: new THREE.Color("#3fa7a8") },
   }]);
   uniforms.uDepth.value = depth;
@@ -74,7 +99,7 @@ export function water(land: Land) {
       fragmentShader: /* glsl */ `
         #include <common>
         #include <fog_pars_fragment>
-        uniform float uTime, uSize; uniform sampler2D uDepth; uniform vec3 uSunDir, uSunCol, uSky, uDeep, uShallow; varying vec3 vW;
+        uniform float uTime, uSize; uniform sampler2D uDepth; uniform vec3 uSunDir, uSunCol, uSky, uZenith, uDeep, uShallow; varying vec3 vW;
         vec2 wave(vec2 p, vec2 d, float f, float s){ return d * cos(dot(p, d) * f + uTime * s) * f; }
         void main(){
           vec2 p = vW.xz;
@@ -85,8 +110,10 @@ export function water(land: Land) {
           float fres = 0.08 + 0.92 * pow(1.0 - max(dot(v, n), 0.0), 5.0);
           vec2 uv = p / uSize + 0.5;
           float d = (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) ? 1.0 : texture2D(uDepth, uv).r;
-          vec3 c = mix(mix(uShallow, uDeep, smoothstep(0.0, 0.5, d)), uSky, fres);
-          c += uSunCol * pow(max(dot(reflect(-v, n), uSunDir), 0.0), 220.0) * 4.0;
+          vec3 r = reflect(-v, n);
+          vec3 c = mix(mix(uShallow, uDeep, smoothstep(0.0, 0.5, d)), mix(uSky, uZenith, smoothstep(0.0, 0.45, r.y)), fres);
+          float sd = max(dot(r, uSunDir), 0.0);
+          c += uSunCol * (pow(sd, 220.0) * 4.0 + pow(sd, 24.0) * 0.25);
           float foam = smoothstep(0.05, 0.0, d) * (0.55 + 0.45 * sin(uTime * 1.8 + p.x * 0.7 + p.y * 0.5));
           c = mix(c, vec3(1.0), foam * 0.75);
           gl_FragColor = vec4(c, max(mix(0.4, 0.95, smoothstep(0.0, 0.2, d)), foam));
@@ -153,12 +180,23 @@ export const windTime = { value: 0 };
 function swaying(mat: THREE.MeshStandardMaterial) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = windTime;
-    sh.vertexShader = "uniform float uTime;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+    sh.vertexShader = "uniform float uTime;\nvarying vec3 vLeaf;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      vLeaf = position + instanceMatrix[3].xyz;
       float sw = sin(uTime * 1.3 + instanceMatrix[3].x * 0.2 + instanceMatrix[3].z * 0.17);
       transformed.x += sw * 0.05 * max(position.y, 0.0); transformed.z += sw * 0.03 * max(position.y, 0.0);`);
+    // Leaf-clump breakup: cheap 3D value noise on the crown surface.
+    sh.fragmentShader = "varying vec3 vLeaf;\n" + VN + sh.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+      diffuseColor.rgb *= 0.7 + 0.45 * vn(vLeaf * 2.6) + 0.15 * vn(vLeaf * 7.0);`);
   };
   return mat;
 }
+// Bake height-based ambient occlusion into vertex colours (dark underside, bright top).
+const ao = (g: THREE.BufferGeometry, y0: number, y1: number) => {
+  const p = g.attributes.position as THREE.BufferAttribute, col = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) col.fill(0.4 + 0.55 * smooth(y0, y1, p.getY(i)), i * 3, i * 3 + 3);
+  g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  return g;
+};
 const jitter = (g: THREE.BufferGeometry, rand: () => number, k: number) => {
   const p = g.attributes.position as THREE.BufferAttribute;
   const seen = new Map<string, number[]>();
@@ -181,9 +219,11 @@ export function trees(land: Land, season: Season, count: number, colliders: Coll
     new THREE.ConeGeometry(1.3, 2.4, 7).translate(0, 3.9, 0),
     new THREE.ConeGeometry(0.85, 2, 7).translate(0, 5.2, 0),
   ]);
-  const roundCrown = jitter(new THREE.IcosahedronGeometry(1.9, 1), rand, 0.5).translate(0, 4, 0);
+  ao(pineCrown, 1, 6);
+  const roundCrown = ao(mergeGeometries([[0, 4, 0, 1.7], [0.9, 3.6, 0.4, 1.2], [-0.8, 3.7, -0.5, 1.25], [0.2, 3.5, -1, 1.1], [-0.3, 5, 0.3, 1.1]]
+    .map(([x, y, z, r]) => jitter(new THREE.IcosahedronGeometry(r, 1), rand, 0.25).translate(x, y, z))), 2.4, 5.6);
   const trunk = new THREE.CylinderGeometry(0.17, 0.28, 3, 6).translate(0, 1.5, 0);
-  const leafMat = () => swaying(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 }));
+  const leafMat = () => swaying(new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true, roughness: 0.9 }));
   const make = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
     const m = new THREE.InstancedMesh(geo, mat, count);
     m.castShadow = m.receiveShadow = true;
@@ -234,7 +274,7 @@ export function scatter(land: Land, season: Season, colliders: Collider[]) {
   const rocks = place(jitter(new THREE.DodecahedronGeometry(1, 1), rand, 0.35), new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.95 }), 110,
     (x, z, h) => h > -0.5 && land.pathAt(x, z) === 0, () => 0.35 + rand() ** 2 * 2.2, ["#8a857b", "#7a756c", "#9b958a"].map((c) => new THREE.Color(c)), 0.3, true);
   rocks.castShadow = rocks.receiveShadow = true;
-  const bushes = place(jitter(new THREE.IcosahedronGeometry(0.9, 1), rand, 0.3), swaying(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 })), 180,
+  const bushes = place(ao(jitter(new THREE.IcosahedronGeometry(0.9, 1), rand, 0.3), -0.6, 0.8), swaying(new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true, roughness: 0.9 })), 180,
     (x, z, h) => h > 1.2 && land.pathAt(x, z) === 0 && land.noise(x * 0.018 + 40, z * 0.018) > -0.2, () => 0.6 + rand() * 0.8, season.leaves.slice(0, 3).map((c) => new THREE.Color(c).multiplyScalar(0.8)), 0.25);
   bushes.castShadow = true;
   // Wildflower meadows.

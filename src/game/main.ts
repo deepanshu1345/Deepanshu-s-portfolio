@@ -22,7 +22,9 @@ $("reroll").addEventListener("click", () => (location.search = `?seed=${1 + Math
 const canvas = $("gl") as HTMLCanvasElement;
 const lock = () => (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch(() => {}); // may be refused
 const renderer = new THREE.WebGLRenderer({ canvas, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 1.75));
+const maxDpr = Math.min(devicePixelRatio, mobile ? 1.5 : 1.75);
+let dpr = maxDpr;
+renderer.setPixelRatio(dpr);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.5;
@@ -31,7 +33,6 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 5000);
 const post = createPost(renderer, scene, camera);
-post.lens.uAberr.value = 0; // no lens fringing in daylight
 
 await document.fonts.ready; // canvas text needs the web fonts
 const world = buildWorld(scene, seed, mobile);
@@ -69,6 +70,8 @@ world.grassUniforms.uLight.value.set(time.sun).multiplyScalar(K * 0.9);
 world.sea.uSunDir.value.copy(sunDir);
 world.sea.uSunCol.value.set(time.sun).multiplyScalar(K);
 world.sea.uSky.value.set(time.fog).multiplyScalar(K * 0.9);
+world.sea.uZenith.value.set(time.sky).multiplyScalar(K * 0.6);
+post.shafts.uTint.value.set(time.sun);
 world.sea.uDeep.value.multiplyScalar(K);
 world.sea.uShallow.value.multiplyScalar(K);
 
@@ -234,6 +237,8 @@ function drawMap() {
 const clock = new THREE.Clock();
 const camTarget = new THREE.Vector3(), camPos = new THREE.Vector3(), want = new THREE.Vector3();
 const center = new THREE.Vector3(0, land.heightAt(0, 0) + 2, 0);
+const sunScreen = new THREE.Vector3(), camDir = new THREE.Vector3();
+const smoothstep = THREE.MathUtils.smoothstep, perf = { n: 0, time: 0 };
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 1 / 20);
   t += dt;
@@ -335,6 +340,21 @@ renderer.setAnimationLoop(() => {
     if (promptEl.innerHTML !== html) promptEl.innerHTML = html;
     promptEl.hidden = false;
   } else promptEl.hidden = true;
+
+  // Sun shafts: strongest when looking toward a low sun.
+  sunScreen.copy(camera.position).addScaledVector(sunDir, 1000).project(camera);
+  post.shafts.uSun.value.set(sunScreen.x * 0.5 + 0.5, sunScreen.y * 0.5 + 0.5);
+  camera.getWorldDirection(camDir);
+  post.shafts.uOn.value = smoothstep(0.3, 0.9, camDir.dot(sunDir)) * (time.elev < 30 ? 1 : 0.5);
+
+  // Dynamic resolution: trade sharpness for a steady frame rate.
+  perf.n++;
+  perf.time += dt;
+  if (perf.n === 60) {
+    const fps = 60 / perf.time, next = fps < 48 ? Math.max(Math.min(1, maxDpr), dpr - 0.25) : fps > 58 ? Math.min(maxDpr, dpr + 0.125) : dpr;
+    if (next !== dpr) (dpr = next), renderer.setPixelRatio(dpr), post.composer.setPixelRatio(dpr);
+    perf.n = perf.time = 0;
+  }
 
   world.update(dt, t, pos, pixel);
   post.lens.uTime.value = t;
