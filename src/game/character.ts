@@ -41,11 +41,28 @@ export function createCharacter() {
   const nose = mesh(new THREE.SphereGeometry(0.025, 8, 6), skin);
   nose.position.set(0, -0.01, 0.16);
   head.add(skull, hairTop, nose);
+  // Face: eyes (white + pupil), brows, mouth, ears.
+  const white = mat("#f4efe6", 0.3), dark = mat("#5a3424", 0.7), eyes: THREE.Group[] = [];
   for (const x of [-0.055, 0.055]) {
-    const eye = mesh(new THREE.SphereGeometry(0.018, 8, 6), hair);
-    eye.position.set(x, 0.02, 0.145);
-    head.add(eye);
+    const eye = new THREE.Group();
+    eye.position.set(x, 0.015, 0.138);
+    const ball = mesh(new THREE.SphereGeometry(0.026, 12, 10), white);
+    ball.scale.set(1, 0.85, 0.5);
+    const pupil = mesh(new THREE.SphereGeometry(0.014, 10, 8), hair);
+    pupil.position.z = 0.012;
+    eye.add(ball, pupil);
+    const brow = mesh(new THREE.BoxGeometry(0.055, 0.012, 0.014), hair);
+    brow.position.set(x, 0.058, 0.148);
+    brow.rotation.z = -Math.sign(x) * 0.12;
+    const ear = mesh(new THREE.SphereGeometry(0.035, 10, 8), skin);
+    ear.position.set(Math.sign(x) * 0.152, 0, 0);
+    ear.scale.set(0.45, 1, 0.75);
+    head.add(eye, brow, ear);
+    eyes.push(eye);
   }
+  const mouth = mesh(new THREE.BoxGeometry(0.055, 0.01, 0.01), dark);
+  mouth.position.set(0, -0.07, 0.148);
+  head.add(mouth);
   const neck = cap(0.06, 0.06, skin);
   neck.position.y = 0.76;
   hips.add(head, neck);
@@ -74,6 +91,12 @@ export function createCharacter() {
   }
   const armL = limb(0.29, 0.6, 0.3, 0.3, 0.06, shirt, skin);
   const armR = limb(-0.29, 0.6, 0.3, 0.3, 0.06, shirt, skin);
+  for (const [, elbow] of [armL, armR]) {
+    const hand = mesh(new THREE.SphereGeometry(0.055, 12, 10), skin);
+    hand.position.y = -0.31;
+    hand.scale.set(0.85, 1.1, 0.7);
+    elbow.add(hand);
+  }
 
   let phase = 0;
   const ease = (o: THREE.Object3D, axis: "x" | "z", v: number, k: number) => (o.rotation[axis] += (v - o.rotation[axis]) * k);
@@ -104,6 +127,8 @@ export function createCharacter() {
     hips.position.y = 0.95 + (air ? 0 : Math.abs(Math.cos(phase)) * 0.06 * amp * (move > 0.05 ? 1 : 0)) + Math.sin(time * 1.6) * 0.008;
     hips.rotation.x += (move * 0.15 - hips.rotation.x) * k;
     head.rotation.x = -hips.rotation.x * 0.6;
+    const blink = time % 3.7 < 0.12 ? 0.1 : 1; // blink every few seconds
+    for (const e of eyes) e.scale.y = blink;
     return !air && move > 0.05 && Math.sign(prev) !== Math.sign(s);
   }
 

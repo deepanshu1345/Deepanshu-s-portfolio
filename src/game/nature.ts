@@ -30,42 +30,81 @@ const VN = /* glsl */ `
                mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
 `;
 
-export function terrainMesh(land: Land, season: Season) {
+// CC0 photo textures from Poly Haven: colour + normal for grass, rock, sand, dirt.
+export async function loadGround() {
+  const L = new THREE.TextureLoader();
+  const tex = await Promise.all(["grass", "rock", "sand", "dirt"].flatMap((n) => [L.loadAsync(`game/tex/${n}_d.jpg`), L.loadAsync(`game/tex/${n}_n.jpg`)]));
+  tex.forEach((t, i) => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    if (i % 2 === 0) t.colorSpace = THREE.SRGBColorSpace;
+  });
+  return tex;
+}
+
+export function terrainMesh(land: Land, season: Season, ground: THREE.Texture[]) {
   const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG).rotateX(-Math.PI / 2);
   const p = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) p.setY(i, land.grid[i]);
   geo.computeVertexNormals();
   const n = geo.attributes.normal as THREE.BufferAttribute;
-  const col = new Float32Array(p.count * 3);
+  const col = new Float32Array(p.count * 3), splat = new Float32Array(p.count * 4);
   const c = new THREE.Color(), g1 = new THREE.Color(season.ground[0]), g2 = new THREE.Color(season.ground[1]);
   const sand = new THREE.Color("#d9c799"), wet = new THREE.Color("#a3916a"), rock = new THREE.Color("#7c766c"), dirt = new THREE.Color("#9a7a50");
+  const w = new THREE.Vector4(), e = [new THREE.Vector4(0, 1, 0, 0), new THREE.Vector4(0, 0, 1, 0), new THREE.Vector4(0, 0, 0, 1)];
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const tr = smooth(0.82, 0.68, n.getY(i)), ts = Math.max(smooth(1.4, 0.6, y), smooth(0, -1.5, y)), td = land.pathAt(x, z) * 0.85;
     c.copy(g1).lerp(g2, 0.5 + 0.5 * land.noise(x * 0.05, z * 0.05));
-    c.lerp(rock, smooth(0.82, 0.68, n.getY(i)));
+    c.lerp(rock, tr);
     c.lerp(sand, smooth(1.4, 0.6, y));
     c.lerp(wet, smooth(0, -1.5, y));
-    c.lerp(dirt, land.pathAt(x, z) * 0.85);
+    c.lerp(dirt, td);
     c.multiplyScalar(0.92 + 0.08 * land.noise(x * 0.4, z * 0.4));
     col.set([c.r, c.g, c.b], i * 3);
+    // Texture weights follow the same blend order as the colours: grass, rock, sand, dirt.
+    w.set(1, 0, 0, 0).lerp(e[0], tr).lerp(e[1], ts).lerp(e[2], td);
+    w.toArray(splat, i * 4);
   }
   geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  geo.setAttribute("aSplat", new THREE.BufferAttribute(splat, 4));
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-  // Close-up detail: multi-scale colour breakup and a derivative bump, faded with distance.
+  const names = ["tGrassD", "tGrassN", "tRockD", "tRockN", "tSandD", "tSandN", "tDirtD", "tDirtN"];
+  // Photo detail rides on the seasonal colours (texture / its own average), so palettes stay intact.
   mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = "varying vec3 vTW;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvTW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-    sh.fragmentShader = "varying vec3 vTW;\n" + VN + sh.fragmentShader
+    names.forEach((k, i) => (sh.uniforms[k] = { value: ground[i] }));
+    sh.vertexShader = "attribute vec4 aSplat;\nvarying vec4 vSplat;\nvarying vec3 vTW, vWN;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      vTW = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal); vSplat = aSplat;`);
+    sh.fragmentShader = `uniform sampler2D ${names.join(", ")};\nvarying vec4 vSplat;\nvarying vec3 vTW, vWN;\n` + VN + `
+      vec3 avgOf(sampler2D t){ return max(textureLod(t, vec2(0.5), 12.0).rgb, vec3(0.03)); }
+      vec2 nrm(sampler2D t, vec2 uv){ return texture2D(t, uv).xy * 2.0 - 1.0; }
+    ` + sh.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
-        diffuseColor.rgb *= 0.88 + 0.24 * (vn(vTW * 0.12) * 0.65 + vn(vTW * 0.7) * 0.35);`)
+        vec3 det = vec3(0.0), pn = vec3(0.0);
+        vec2 uv = vTW.xz * 0.2;
+        if (vSplat.x > 0.01) {
+          det += vSplat.x * (texture2D(tGrassD, uv).rgb * 0.6 + texture2D(tGrassD, uv * 0.27 + 0.37).rgb * 0.4) / avgOf(tGrassD);
+          vec2 t = nrm(tGrassN, uv); pn += vSplat.x * vec3(t.x, 0.0, t.y);
+        }
+        if (vSplat.y > 0.01) { // triplanar so cliffs don't stretch
+          vec3 bw = pow(abs(vWN), vec3(4.0)); bw /= bw.x + bw.y + bw.z;
+          vec3 q = vTW * 0.12;
+          det += vSplat.y * (texture2D(tRockD, q.zy).rgb * bw.x + texture2D(tRockD, q.xz).rgb * bw.y + texture2D(tRockD, q.xy).rgb * bw.z) / avgOf(tRockD);
+          vec2 a = nrm(tRockN, q.zy), b = nrm(tRockN, q.xz), d = nrm(tRockN, q.xy);
+          pn += vSplat.y * (vec3(0.0, a.y, a.x) * bw.x + vec3(b.x, 0.0, b.y) * bw.y + vec3(d.x, d.y, 0.0) * bw.z);
+        }
+        if (vSplat.z > 0.01) {
+          det += vSplat.z * texture2D(tSandD, uv * 0.8).rgb / avgOf(tSandD);
+          vec2 t = nrm(tSandN, uv * 0.8); pn += vSplat.z * vec3(t.x, 0.0, t.y);
+        }
+        if (vSplat.w > 0.01) {
+          det += vSplat.w * texture2D(tDirtD, uv * 1.3).rgb / avgOf(tDirtD);
+          vec2 t = nrm(tDirtN, uv * 1.3); pn += vSplat.w * vec3(t.x, 0.0, t.y);
+        }
+        float near = 1.0 - smoothstep(60.0, 180.0, length(vViewPosition));
+        diffuseColor.rgb *= mix(vec3(1.0), det, 0.9 * near) * (0.9 + 0.2 * vn(vTW * 0.12));`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-        {
-          float fade = 1.0 - smoothstep(10.0, 45.0, length(vViewPosition));
-          float bh = (vn(vTW * 3.0) * 0.5 + vn(vTW * 9.0) * 0.5) * 0.05 * fade;
-          vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
-          vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
-          float det = dot(sx, r1);
-          normal = normalize(abs(det) * normal - sign(det) * (dFdx(bh) * r1 + dFdy(bh) * r2));
-        }`);
+        normal = normalize((viewMatrix * vec4(normalize(vWN + pn * near), 0.0)).xyz);`);
   };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
@@ -105,6 +144,7 @@ export function water(land: Land) {
           vec2 p = vW.xz;
           vec2 g = wave(p, normalize(vec2(1.0, 0.3)), 0.35, 1.1) * 0.07 + wave(p, normalize(vec2(-0.4, 1.0)), 0.7, 1.6) * 0.04
                  + wave(p, normalize(vec2(0.7, -0.8)), 1.5, 2.3) * 0.02 + wave(p, normalize(vec2(-0.9, -0.2)), 3.1, 3.2) * 0.01;
+          g *= 1.0 - 0.8 * smoothstep(40.0, 300.0, length(cameraPosition - vW)); // fewer far ripples: no banding
           vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
           vec3 v = normalize(cameraPosition - vW);
           float fres = 0.08 + 0.92 * pow(1.0 - max(dot(v, n), 0.0), 5.0);
@@ -210,7 +250,7 @@ const jitter = (g: THREE.BufferGeometry, rand: () => number, k: number) => {
   return g;
 };
 
-export type Collider = { x: number; z: number; r: number };
+export type Collider = { x: number; z: number; r: number; crown?: number }; // crown: foliage radius the camera avoids
 
 export function trees(land: Land, season: Season, count: number, colliders: Collider[]) {
   const rand = land.rand;
@@ -248,7 +288,7 @@ export function trees(land: Land, season: Season, count: number, colliders: Coll
     crown.setMatrixAt(crown.count, m);
     crown.setColorAt(crown.count++, (pine ? pineCols : leafCols)[Math.floor(rand() * (pine ? 3 : leafCols.length))]);
     trunks.setMatrixAt(trunks.count++, m);
-    colliders.push({ x, z, r: 0.45 * sc });
+    colliders.push({ x, z, r: 0.45 * sc, crown: (pine ? 1.5 : 1.9) * sc });
   }
   return [pines, rounds, trunks];
 }
@@ -256,7 +296,7 @@ export function trees(land: Land, season: Season, count: number, colliders: Coll
 export function scatter(land: Land, season: Season, colliders: Collider[]) {
   const rand = land.rand, out: THREE.InstancedMesh[] = [];
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3(), e = new THREE.Euler();
-  const place = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number, ok: (x: number, z: number, h: number) => boolean, size: () => number, colors: THREE.Color[], sink: number, collide = false) => {
+  const place = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number, ok: (x: number, z: number, h: number) => boolean, size: () => number, colors: THREE.Color[], sink: number, collide = false, crown = 0) => {
     const mesh = new THREE.InstancedMesh(geo, mat, n);
     mesh.count = 0;
     for (let t = 0; t < n * 30 && mesh.count < n; t++) {
@@ -267,6 +307,7 @@ export function scatter(land: Land, season: Season, colliders: Collider[]) {
       mesh.setMatrixAt(mesh.count, m);
       mesh.setColorAt(mesh.count++, colors[Math.floor(rand() * colors.length)]);
       if (collide && sc > 0.7) colliders.push({ x, z, r: sc * 0.85 });
+      if (crown) colliders.push({ x, z, r: 0, crown: sc * crown }); // camera-only obstacle
     }
     out.push(mesh);
     return mesh;
@@ -275,7 +316,7 @@ export function scatter(land: Land, season: Season, colliders: Collider[]) {
     (x, z, h) => h > -0.5 && land.pathAt(x, z) === 0, () => 0.35 + rand() ** 2 * 2.2, ["#8a857b", "#7a756c", "#9b958a"].map((c) => new THREE.Color(c)), 0.3, true);
   rocks.castShadow = rocks.receiveShadow = true;
   const bushes = place(ao(jitter(new THREE.IcosahedronGeometry(0.9, 1), rand, 0.3), -0.6, 0.8), swaying(new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true, roughness: 0.9 })), 180,
-    (x, z, h) => h > 1.2 && land.pathAt(x, z) === 0 && land.noise(x * 0.018 + 40, z * 0.018) > -0.2, () => 0.6 + rand() * 0.8, season.leaves.slice(0, 3).map((c) => new THREE.Color(c).multiplyScalar(0.8)), 0.25);
+    (x, z, h) => h > 1.2 && land.pathAt(x, z) === 0 && land.noise(x * 0.018 + 40, z * 0.018) > -0.2, () => 0.6 + rand() * 0.8, season.leaves.slice(0, 3).map((c) => new THREE.Color(c).multiplyScalar(0.8)), 0.25, false, 0.9);
   bushes.castShadow = true;
   // Wildflower meadows.
   place(new THREE.IcosahedronGeometry(0.09, 0).translate(0, 4, 0), new THREE.MeshStandardMaterial({ roughness: 0.6 }), 5000,

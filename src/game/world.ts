@@ -14,13 +14,14 @@ export const TIMES = [
   { name: "midday", elev: 55, az: 170, fog: "#cfe1ee", sun: "#fffaf0", sunI: 2.4, sky: "#cfe3ff", ground: "#6b7a45", hemi: 0.8, cloud: "#ffffff", pollen: "#ffffff" },
 ];
 
-export type Spot = { id: string; label: string; x: number; z: number; r: number; color: string; html: string; visited?: boolean };
+// x,z: where the player stands; cx,cz: landmark centre; fy: height to frame in cutscenes.
+export type Spot = { id: string; label: string; x: number; z: number; cx: number; cz: number; fy: number; r: number; color: string; html: string; visited?: boolean };
 export type Skill = { name: string; group: number; obj: THREE.Group; label: THREE.Sprite; x: number; z: number; got?: boolean };
 
 const chips = (items: string[]) => `<div class="chips">${items.map((s) => `<span>${s}</span>`).join("")}</div>`;
 const list = (items: string[]) => `<ul>${items.map((s) => `<li>${s}</li>`).join("")}</ul>`;
 
-export function buildWorld(scene: THREE.Scene, seed: number, mobile: boolean) {
+export function buildWorld(scene: THREE.Scene, seed: number, mobile: boolean, ground: THREE.Texture[]) {
   const rand = rng(seed), n1 = simplex(rand), n2 = simplex(rand), n3 = simplex(rand);
   const season = SEASONS[Math.floor(rand() * SEASONS.length)];
   const time = TIMES[Math.floor(rand() * TIMES.length)];
@@ -102,7 +103,7 @@ export function buildWorld(scene: THREE.Scene, seed: number, mobile: boolean) {
   // ---------- landscape ----------
   const colliders: Collider[] = [];
   const updaters: ((dt: number, t: number, player: THREE.Vector3) => void)[] = [];
-  scene.add(terrainMesh(land, season));
+  scene.add(terrainMesh(land, season, ground));
   const sea = water(land);
   scene.add(sea.mesh);
   const g = grass(land, season, mobile ? 70000 : 220000);
@@ -146,7 +147,7 @@ export function buildWorld(scene: THREE.Scene, seed: number, mobile: boolean) {
   scene.add(post);
   colliders.push({ x: 4, z: 1, r: 0.3 });
   spots.push({
-    id: "about", label: "Notice board · About me", x: 0, z: -1.2, r: 3, color: "#2f6b3a",
+    id: "about", label: "Notice board · About me", x: 0, z: -1.2, cx: 0, cz: -3, fy: 2, r: 3, color: "#2f6b3a",
     html: `<p class="kicker">ABOUT · ${profile.location}</p><h2>${profile.name}</h2><h3>${profile.role}</h3><p>${profile.bio}</p>
       <div class="links"><a href="${profile.resumePdf}" download>Download resume</a><a href="${profile.github}" target="_blank" rel="noopener">GitHub</a><a href="${profile.linkedin}" target="_blank" rel="noopener">LinkedIn</a><a href="mailto:${profile.email}">Email</a><a href="./">Portfolio</a></div>`,
   });
@@ -165,7 +166,7 @@ export function buildWorld(scene: THREE.Scene, seed: number, mobile: boolean) {
     const p = local(c.group, 0, 6.5);
     label(s, e.company, "experience", 9);
     spots.push({
-      id: `exp-${i}`, label: `${e.company} cabin`, x: p.x, z: p.z, r: 3, color: "#8b5e3c",
+      id: `exp-${i}`, label: `${e.company} cabin`, x: p.x, z: p.z, cx: s.x, cz: s.z, fy: 3, r: 3, color: "#8b5e3c",
       html: `<p class="kicker">EXPERIENCE · ${e.period} · ${e.location}</p><h2>${e.role}</h2><h3>${e.company}</h3><p>${e.summary}</p>${list(e.highlights)}${chips(e.stack)}`,
     });
   });
@@ -182,7 +183,7 @@ export function buildWorld(scene: THREE.Scene, seed: number, mobile: boolean) {
     const p = local(w.group, 0, 5);
     label(s, pr.name, `project · ${pr.metric ?? ""}`, 14);
     spots.push({
-      id: `proj-${i}`, label: pr.name, x: p.x, z: p.z, r: 3, color: "#3f5f7a",
+      id: `proj-${i}`, label: pr.name, x: p.x, z: p.z, cx: s.x, cz: s.z, fy: 6, r: 3, color: "#3f5f7a",
       html: `<p class="kicker">PROJECT · ${pr.metric ?? ""}</p><h2>${pr.name}</h2><h3>${pr.tagline}</h3><p>${pr.description}</p>
         <div class="flow">${pr.flow.map((f) => `<span>${f}</span>`).join("<i>→</i>")}</div>${list(pr.highlights)}${chips(pr.stack)}`,
     });
@@ -209,7 +210,7 @@ export function buildWorld(scene: THREE.Scene, seed: number, mobile: boolean) {
     const p = local(fire.group, 0, 3);
     label(s, "Campfire", "impact", 6);
     spots.push({
-      id: "impact", label: "Campfire · Impact", x: p.x, z: p.z, r: 3.2, color: "#ff8a3d",
+      id: "impact", label: "Campfire · Impact", x: p.x, z: p.z, cx: s.x, cz: s.z, fy: 1.5, r: 3.2, color: "#ff8a3d",
       html: `<p class="kicker">IMPACT</p><h2>Numbers that shipped</h2><div class="stats">${stats.map((x) => `<div><b>${x.value}</b>${x.label}<small>${x.note}</small></div>`).join("")}</div>`,
     });
   }
@@ -225,7 +226,7 @@ export function buildWorld(scene: THREE.Scene, seed: number, mobile: boolean) {
     const p = local(tree, 0, 5);
     label(s, "Old Tree", "education", 20);
     spots.push({
-      id: "edu", label: "Old Tree · Education", x: p.x, z: p.z, r: 3, color: "#2f6b3a",
+      id: "edu", label: "Old Tree · Education", x: p.x, z: p.z, cx: s.x, cz: s.z, fy: 6, r: 3, color: "#2f6b3a",
       html: `<p class="kicker">EDUCATION</p><h2>Computer applications</h2>${education.map((e) => `<div class="edu"><b>${e.degree}</b><span>${e.institution} · ${e.location} · ${e.period}</span></div>`).join("")}`,
     });
   }

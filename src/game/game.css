@@ -25,8 +25,10 @@ button:disabled { opacity: .55; cursor: wait; }
 .obj { position: absolute; left: 20px; top: 18px; display: grid; gap: 3px; padding: 10px 14px; border-radius: 14px; background: var(--paper); backdrop-filter: blur(10px); }
 .obj span.mono { color: var(--dim); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
 .obj b { font-size: 17px; }
-.skills { position: absolute; left: 20px; top: 92px; width: 268px; display: grid; gap: 10px; padding: 14px; border-radius: 16px;
-  background: var(--paper); backdrop-filter: blur(10px); max-height: calc(100vh - 120px); overflow: auto; }
+.obj small { font: 600 11px "Geist Mono", monospace; letter-spacing: .1em; text-transform: uppercase; color: #b5542a; margin-top: 4px; }
+.obj .counts { font-size: 12px; color: var(--dim); }
+.skills { position: absolute; left: 20px; top: 134px; width: 268px; display: grid; gap: 10px; padding: 14px; border-radius: 16px;
+  background: var(--paper); backdrop-filter: blur(10px); max-height: calc(100vh - 160px); overflow: auto; }
 .grp > b { display: flex; justify-content: space-between; font: 600 11px "Geist Mono", monospace; letter-spacing: .08em; margin-bottom: 6px; }
 .grp > b i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -38,9 +40,42 @@ button:disabled { opacity: .55; cursor: wait; }
   background: var(--paper); box-shadow: 0 8px 24px rgba(0,0,0,.2); animation: pop .25s ease both; white-space: nowrap; }
 .prompt kbd { font: 700 13px "Geist Mono", monospace; background: var(--acc); color: #fff; border-radius: 6px; padding: 2px 8px; margin-right: 8px; }
 @keyframes pop { from { opacity: 0; transform: translate(-50%, 8px) scale(.96); } }
-#toasts { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); display: grid; gap: 6px; justify-items: center; }
+#toasts { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); display: grid; gap: 6px; justify-items: center; }
 .toast { font: 600 13px Geist, sans-serif; padding: 8px 14px; border-radius: 999px; background: var(--paper); border-left: 6px solid var(--c, var(--acc)); box-shadow: 0 6px 18px rgba(0,0,0,.15); animation: toast 2.4s ease forwards; }
 @keyframes toast { 0% { opacity: 0; transform: translateY(-8px); } 10%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+/* compass + waypoint */
+.compass { position: absolute; left: 50%; top: 16px; width: 440px; height: 34px; margin-left: -220px; overflow: hidden; color: #fffbef; text-shadow: 0 1px 6px rgba(0,0,0,.6);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+  border-bottom: 1px solid rgba(255,251,240,.5); }
+.compass::after { content: ""; position: absolute; left: 50%; bottom: 0; margin-left: -5px; border: 5px solid transparent; border-bottom-color: #fffbef; }
+#compassInner > * { position: absolute; top: 6px; transform: translateX(-50%); }
+.compass .dir { font: 600 13px "Geist Mono", monospace; }
+.compass .tick { top: 14px; width: 1px; height: 8px; background: rgba(255,251,240,.6); }
+.compass .pin, .waypoint i { width: 11px; height: 11px; background: #ffcf73; transform: translateX(-50%) rotate(45deg); box-shadow: 0 0 10px #ffcf73; }
+.compass .pin { top: 9px; }
+.waypoint { position: absolute; left: 0; top: 0; display: grid; justify-items: center; gap: 4px; margin: -8px 0 0 -30px; width: 60px; }
+.waypoint i { display: block; width: 14px; height: 14px; transform: rotate(45deg); border: 2px solid #fffbef; }
+.waypoint span { font: 600 12px "Geist Mono", monospace; color: #fffbef; text-shadow: 0 1px 6px rgba(0,0,0,.7); }
+
+/* cinematic: letterbox, subtitles, chapter cards */
+.bars i { position: fixed; left: 0; right: 0; height: 11vh; background: #050505; z-index: 7; pointer-events: none; transition: transform .9s cubic-bezier(.2,.8,.2,1); }
+.bars i:first-child { top: 0; transform: translateY(-100%); }
+.bars i:last-child { bottom: 0; transform: translateY(100%); }
+.cine .bars i { transform: none; }
+#hud > * { transition: opacity .6s; }
+.cine #hud > *:not(#toasts) { opacity: 0; }
+.subtitle { position: fixed; left: 50%; bottom: 13vh; transform: translateX(-50%); width: min(820px, 92vw); z-index: 8; text-align: center; color: #fffbef; pointer-events: none; }
+.subtitle b { font: 600 11px "Geist Mono", monospace; letter-spacing: .28em; text-transform: uppercase; color: #ffd98a; text-shadow: 0 1px 8px #000; }
+.subtitle p { font: 500 clamp(17px, 2vw, 23px)/1.45 Geist, sans-serif; margin: 6px 0; min-height: 2.9em; text-shadow: 0 2px 14px rgba(0,0,0,.9), 0 0 2px #000; }
+.subtitle small { font: 11px "Geist Mono", monospace; opacity: .6; }
+.chapter { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; z-index: 7; pointer-events: none; color: #fffbef;
+  text-shadow: 0 4px 30px rgba(0,0,0,.55); animation: chapter 4.2s ease both; }
+.chapter span { font: 500 13px "Geist Mono", monospace; letter-spacing: .5em; text-transform: uppercase; }
+.chapter h2 { font: 800 clamp(48px, 8vw, 100px) Fraunces, Georgia, serif; letter-spacing: -.02em; margin-top: 10px; }
+.chapter h2::after { content: ""; display: block; width: 90px; height: 2px; margin: 18px auto 0; background: #ffd98a; }
+@keyframes chapter { 0% { opacity: 0; transform: scale(1.05); filter: blur(8px); } 18%, 75% { opacity: 1; transform: none; filter: none; } 100% { opacity: 0; } }
+.credit { margin-top: 8px; font: 11px "Geist Mono", monospace; opacity: .6; }
 
 /* info panel: paper card */
 .panel { position: fixed; right: 24px; top: 50%; transform: translateY(-50%); width: min(520px, calc(100vw - 32px)); max-height: 86vh; overflow: auto; z-index: 6;
@@ -79,6 +114,7 @@ button:disabled { opacity: .55; cursor: wait; }
 @media (max-width: 760px) {
   .skills { display: none; }
   #map { width: 120px; height: 120px; }
+  .compass { width: 240px; margin-left: -120px; top: 150px; }
   .panel { right: 16px; top: auto; bottom: 16px; transform: none; max-height: 70vh; }
   @keyframes slide { from { opacity: 0; transform: translateY(30px); } }
 }

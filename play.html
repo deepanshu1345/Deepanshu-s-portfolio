@@ -17,21 +17,26 @@
     <section id="intro" class="intro">
       <p class="eyebrow">an explorable resume</p>
       <h1 class="title">Deepanshu's Valley</h1>
-      <p class="lede">A new valley grows every visit. Wander the trails, pick the 35 skill flowers, and visit the cabins, windmills and campfire to learn what I build.</p>
+      <p class="lede">A new valley grows every visit. Follow the wisp through five chapters of my story, or wander off and pick the 35 skill flowers.</p>
       <p id="worldInfo" class="world mono">Growing the valley…</p>
       <div class="actions">
         <button id="enter" disabled>Start exploring</button>
         <button id="reroll" class="ghost">New world ↻</button>
       </div>
-      <p class="keys">WASD move · Shift run · Space jump · Mouse look · E interact</p>
+      <p class="keys">WASD move · Shift run · Space jump · Mouse look · E interact · Esc skip scene</p>
       <p class="skip">Short on time? <a id="skipPdf" download>Download the resume</a></p>
+      <p class="credit">Ground textures: Poly Haven (CC0)</p>
     </section>
 
     <div id="hud" hidden>
       <div class="obj">
         <span class="mono" id="worldTag"></span>
-        <b>Flowers <span id="skillCount">0</span> · Places <span id="placeCount">0</span></b>
+        <small id="qKicker">Prologue</small>
+        <b id="qGoal">Listen</b>
+        <span class="counts">Flowers <span id="skillCount">0</span> · Places <span id="placeCount">0</span></span>
       </div>
+      <div class="compass"><div id="compassInner"></div></div>
+      <div id="waypoint" class="waypoint" hidden><i></i><span id="wpDist"></span></div>
       <aside id="skills" class="skills"></aside>
       <canvas id="map" width="200" height="200"></canvas>
       <div id="prompt" class="prompt" hidden></div>
@@ -42,6 +47,10 @@
         <button id="btnJump">⤒</button>
       </div>
     </div>
+
+    <div class="bars"><i></i><i></i></div>
+    <div id="subtitle" class="subtitle" hidden><b>Deepanshu</b><p id="subText"></p><small>E or click to continue · Esc to skip</small></div>
+    <div id="chapter" class="chapter" hidden><span id="chKicker"></span><h2 id="chTitle"></h2></div>
 
     <section id="panel" class="panel" hidden>
       <div id="panelBody"></div>

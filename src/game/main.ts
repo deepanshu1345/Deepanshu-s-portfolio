@@ -6,6 +6,8 @@ import { profile, skillGroups } from "../data/resume.ts";
 import { Sfx } from "./audio.ts";
 import { createCharacter } from "./character.ts";
 import { createPost } from "./fx.ts";
+import { loadGround } from "./nature.ts";
+import { createStory } from "./story.ts";
 import { buildWorld, GROUP_COLORS, SIZE, type Spot } from "./world.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -34,8 +36,8 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 5000);
 const post = createPost(renderer, scene, camera);
 
-await document.fonts.ready; // canvas text needs the web fonts
-const world = buildWorld(scene, seed, mobile);
+const [ground] = await Promise.all([loadGround(), document.fonts.ready]); // canvas text needs the web fonts
+const world = buildWorld(scene, seed, mobile, ground);
 const { land, time, season } = world;
 const info = `World #${seed} · ${season.name} · ${time.name}`;
 $("worldInfo").textContent = info;
@@ -121,14 +123,25 @@ function openPanel(s: Spot) {
     checkDone();
   }
 }
-const closePanel = () => ((panelOpen = null), ($("panel").hidden = true));
+function closePanel() {
+  panelOpen = null;
+  $("panel").hidden = true;
+  story.panelClosed();
+}
 function checkDone() {
   if (done || got < totalSkills || visited < totalSpots) return;
   done = true;
   toast("You explored the whole valley. Thanks for visiting!");
-  setTimeout(() => openPanel(world.spots.find((s) => s.id === "about")!), 1500);
 }
 $("panelClose").addEventListener("click", closePanel);
+
+const story = createStory({
+  scene, camera, spots: world.spots, colliders: world.colliders, heightAt: land.heightAt,
+  player: () => ({ pos, heading }),
+  openPanel,
+  onLine: () => sfx.note(392, 0.6, 0.04, "sine"),
+  onChapter: () => sfx.chord(),
+});
 
 // ---------- input ----------
 $("enter").addEventListener("click", () => {
@@ -137,18 +150,17 @@ $("enter").addEventListener("click", () => {
   $("mute").hidden = false;
   playing = true;
   sfx.start();
-  if (!mobile) lock();
-  toast("Read the notice board, then follow the trails");
+  story.start();
 });
 ($("enter") as HTMLButtonElement).disabled = false;
 $("mute").addEventListener("click", () => ($("mute").textContent = sfx.toggle() ? "♪ OFF" : "♪ ON"));
 
-const interact = () => (panelOpen ? closePanel() : nearSpot && openPanel(nearSpot));
+const interact = () => (story.cinematic ? story.next() : panelOpen ? closePanel() : nearSpot && openPanel(nearSpot));
 addEventListener("keydown", (e) => {
   if (!playing) return;
   keys.add(e.code);
   if (e.code === "KeyE" && !e.repeat) interact();
-  if (e.code === "Escape" && panelOpen) closePanel();
+  if (e.code === "Escape") story.cinematic ? story.skip() : panelOpen && closePanel();
   if (e.code === "Space") (jumpQueued = true), e.preventDefault();
   if (e.code === "KeyM") $("mute").click();
 });
@@ -156,7 +168,10 @@ addEventListener("keyup", (e) => keys.delete(e.code));
 $("btnE").addEventListener("pointerdown", interact);
 $("btnJump").addEventListener("pointerdown", () => (jumpQueued = true));
 addEventListener("wheel", (e) => (dist = clamp(dist + e.deltaY * 0.005, 3.5, 14)), { passive: true });
-canvas.addEventListener("click", () => playing && !mobile && !panelOpen && lock());
+canvas.addEventListener("click", () => {
+  if (story.cinematic) return story.next();
+  if (playing && !mobile && !panelOpen) lock();
+});
 const rotate = (dx: number, dy: number) => {
   lastLook = t;
   yaw -= dx * 0.0035;
@@ -237,7 +252,7 @@ function drawMap() {
 const clock = new THREE.Clock();
 const camTarget = new THREE.Vector3(), camPos = new THREE.Vector3(), want = new THREE.Vector3();
 const center = new THREE.Vector3(0, land.heightAt(0, 0) + 2, 0);
-const sunScreen = new THREE.Vector3(), camDir = new THREE.Vector3();
+const sunScreen = new THREE.Vector3(), camDir = new THREE.Vector3(), camLook = center.clone();
 const smoothstep = THREE.MathUtils.smoothstep, perf = { n: 0, time: 0 };
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 1 / 20);
@@ -248,7 +263,7 @@ renderer.setAnimationLoop(() => {
   let ix = +(keys.has("KeyD") || keys.has("ArrowRight")) - +(keys.has("KeyA") || keys.has("ArrowLeft"));
   let iz = +(keys.has("KeyW") || keys.has("ArrowUp")) - +(keys.has("KeyS") || keys.has("ArrowDown"));
   if (stick.id >= 0) (ix = stick.x), (iz = -stick.y);
-  if (!playing || panelOpen) ix = iz = 0;
+  if (!playing || panelOpen || story.cinematic) ix = iz = 0;
   const mag = Math.min(1, Math.hypot(ix, iz));
   const run = keys.has("ShiftLeft") || keys.has("ShiftRight") || (stick.id >= 0 && mag > 0.9);
   const wet = land.heightAt(pos.x, pos.z) < -0.1;
@@ -264,6 +279,7 @@ renderer.setAnimationLoop(() => {
   for (const c of world.colliders) {
     const dx = pos.x - c.x, dz = pos.z - c.z;
     if (Math.abs(dx) > 5 || Math.abs(dz) > 5) continue;
+    if (!c.r) continue; // camera-only obstacle
     const d = Math.hypot(dx, dz), r = c.r + 0.35;
     if (d < r && d > 0) (pos.x = c.x + (dx / d) * r), (pos.z = c.z + (dz / d) * r);
   }
@@ -294,14 +310,32 @@ renderer.setAnimationLoop(() => {
   camTarget.set(pos.x, pos.y + 1.5, pos.z);
   if (playing) {
     camPos.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(dist).add(camTarget);
+    // Pull the camera in front of tree crowns and buildings between it and the hiker.
+    const ex = camPos.x - camTarget.x, ez = camPos.z - camTarget.z, L = Math.hypot(ex, ez) || 1;
+    let f = 1;
+    for (const c of world.colliders) {
+      if (!c.r) continue; // bushes sit below the camera
+      const cx = c.x - camTarget.x, cz = c.z - camTarget.z, r = (c.crown ?? c.r) + 0.3;
+      const along = (cx * ex + cz * ez) / L;
+      if (along <= 0 || along > L + r) continue;
+      const off2 = cx * cx + cz * cz - along * along;
+      if (off2 < r * r) f = Math.min(f, (along - Math.sqrt(r * r - off2)) / L);
+    }
+    camPos.lerpVectors(camTarget, camPos, Math.max(f, 0.22));
     camPos.y = Math.max(camPos.y, land.heightAt(camPos.x, camPos.z) + 0.7, 0.5);
-    camera.position.lerp(camPos, 1 - Math.exp(-dt * 10));
-    camera.lookAt(camTarget);
+    if (!story.cinematic) {
+      camera.position.lerp(camPos, 1 - Math.exp(-dt * 10));
+      camLook.lerp(camTarget, 1 - Math.exp(-dt * 12));
+      camera.lookAt(camLook);
+    }
   } else {
     const a = t * 0.04;
     camera.position.set(Math.sin(a) * 75, center.y + 28, Math.cos(a) * 75);
-    camera.lookAt(center);
+    camera.lookAt(camLook.copy(center));
   }
+  story.update(dt, t, camLook);
+  post.dof.enabled = story.cinematic && !mobile;
+  post.dof.uniforms.focus.value = camera.position.distanceTo(camLook);
 
   // Sun shadow box follows the player.
   sun.position.copy(pos).addScaledVector(sunDir, 120);
@@ -333,7 +367,16 @@ renderer.setAnimationLoop(() => {
 
   // Nearest landmark.
   nearSpot = null;
-  if (playing && !panelOpen) for (const s of world.spots) if (Math.hypot(pos.x - s.x, pos.z - s.z) < s.r) nearSpot = s;
+  if (playing && !panelOpen && !story.cinematic)
+    for (const s of world.spots) {
+      if (Math.hypot(pos.x - s.x, pos.z - s.z) > s.r) continue;
+      if (!story.wants(s)) nearSpot = s;
+      else {
+        document.exitPointerLock?.();
+        story.arrive(s);
+        break;
+      }
+    }
   const promptEl = $("prompt");
   if (nearSpot) {
     const html = `<kbd>E</kbd>${nearSpot.label}${nearSpot.visited ? " · visited" : ""}`;
@@ -344,8 +387,9 @@ renderer.setAnimationLoop(() => {
   // Sun shafts: strongest when looking toward a low sun.
   sunScreen.copy(camera.position).addScaledVector(sunDir, 1000).project(camera);
   post.shafts.uSun.value.set(sunScreen.x * 0.5 + 0.5, sunScreen.y * 0.5 + 0.5);
+  post.shafts.uAspect.value = innerWidth / innerHeight;
   camera.getWorldDirection(camDir);
-  post.shafts.uOn.value = smoothstep(0.3, 0.9, camDir.dot(sunDir)) * (time.elev < 30 ? 1 : 0.5);
+  post.shafts.uOn.value = smoothstep(camDir.dot(sunDir), 0.3, 0.9) * (time.elev < 30 ? 1 : 0.5);
 
   // Dynamic resolution: trade sharpness for a steady frame rate.
   perf.n++;
